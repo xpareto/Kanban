@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="theme-color" content="#1A1D2E"/>
-<title>Project Board V187</title>
+<title>Project Board V188</title>
 <meta property="og:title" content="Project Board"/>
 <meta property="og:description" content="Kanban board pentru managementul proiectelor"/>
 <meta property="og:image" content="https://xpareto.github.io/Kanban/icon-512.png"/>
@@ -3316,7 +3316,7 @@ function maybeAddCalBtn(rowEl, taskName, saveFn){
   // Cal1 fix: skip dacă nu conține /c, 📅, sau ZZ.LL numeric
   if(!taskName) return;
   if(taskName.indexOf('/c')<0&&taskName.indexOf('📅')<0){
-    if(!/(^|\s)\d{1,2}\.\d{1,2}(?![\dKkMm%])/.test(taskName)) return;
+    if(!/(^|\s)\d{1,2}\.\d{1,2}(?![\dKkMm%])/.test(taskName)&&!timeInText(taskName)) return;
   }
   var parsed=parseCalCmd(taskName);
   var isNew=!!parsed;
@@ -3342,10 +3342,15 @@ function maybeAddCalBtn(rowEl, taskName, saveFn){
       if(_nd>=1&&_nd<=31&&_nm>=1&&_nm<=12){
         
         var _tail=taskName.slice(_mn.index+_mn[0].length);var _tm=_tail.match(/^\s*(?:\((?:lun|mar|mie|joi|vin|sam|dum)\))?\s*(\d{1,2}:\d{2})?\s*(?:\((zil|sapt|lunar|anual)\))?/);var _rmap={zil:'rz',sapt:'rs',lunar:'rl',anual:'ra'};
-        parsed={day:_nd,month:_nm,rep:(_tm&&_tm[2])?_rmap[_tm[2].toLowerCase()]:null,timeStr:(_tm&&_tm[1])?_tm[1]:'09:00',full:_mn[0].trim(),fromNumeric:true};
+        parsed={day:_nd,month:_nm,rep:(_tm&&_tm[2])?_rmap[_tm[2].toLowerCase()]:null,timeStr:(_tm&&_tm[1]&&normTimeStr(_tm[1]))||(function(){var q=timeInText(taskName);return q?normTimeStr(q.h+':'+q.m):'09:00';})(),full:_mn[0].trim(),fromNumeric:true};
         isNew=false; // nu reînlocuiește textul, doar deschide Calendar
       }
     }
+  }
+  // V188: doar o oră (h:m) în text, fără dată: se presupune azi la ora respectivă
+  if(!parsed){
+    var _tt=timeInText(taskName);
+    if(_tt){var _nw=new Date();parsed={day:_nw.getDate(),month:_nw.getMonth()+1,rep:null,timeStr:normTimeStr(_tt.h+':'+_tt.m)||'09:00',full:'azi '+_tt.h+':'+(_tt.m<10?'0':'')+_tt.m,fromNumeric:true};isNew=false;}
   }
   if(!parsed) return;
   var btn=document.createElement('button');
@@ -5948,7 +5953,7 @@ function rBoard(){
     });
     // P1 (V160): gruparea pe proiecte s-a mutat pe tabul clasic „Prioritare" — Split-View
     // rămâne neschimbat, în ordinea cronologică normală
-    svGreenItems=svGreenItems.map(function(r,i){var m=(r.tname||'').match(/^([wWuU])[ .]/);return {r:r,i:i,p:isExpiredRow(r)?-1:(m?(/[uU]/.test(m[1])?0:1):2)};}).sort(function(a,b){return a.p-b.p||a.i-b.i;}).map(function(x){return x.r;});
+    svGreenItems=svGreenItems.map(function(r,i){var m=(r.tname||'').match(/^([wWuU])[ .]/);return {r:r,i:i,p:isExpiredRow(r)?-2:(isPendingRow(r)?-1:(m?(/[uU]/.test(m[1])?0:1):2))};}).sort(function(a,b){return a.p-b.p||a.i-b.i;}).map(function(x){return x.r;});
     svGreenItems=promoMergeSplit(nr,svGreenItems);
     // SV1: dreapta — termene + calendar amestecate, sortate cronologic
     svRedCalItems=svRedCalItems.map(function(row){return {row:row,d:extractDateFromRow(row)};})
@@ -6081,7 +6086,7 @@ function rBoard(){
   }
   // Benzi de culoare *1/*2/*3
   var _rg2Active=false;
-  if(S.nextTab==='prioritare'&&!_p1Active&&!_useActive){nr.forEach(function(rr){if(getNextRowCategory(rr)==='prioritare'&&(/^[wWuU][ .]/.test(rr.tname||'')||promoList(rr).some(function(v){return v.pri;})||isExpiredRow(rr)))_rg2Active=true;});if(_rg2Active)nsec.style.cssText='display:flex;flex-direction:column';}
+  if(S.nextTab==='prioritare'&&!_p1Active&&!_useActive){nr.forEach(function(rr){if(getNextRowCategory(rr)==='prioritare'&&(/^[wWuU][ .]/.test(rr.tname||'')||promoList(rr).some(function(v){return v.pri;})||isExpiredRow(rr)||isPendingRow(rr)))_rg2Active=true;});if(_rg2Active)nsec.style.cssText='display:flex;flex-direction:column';}
   var _pp=promoPlan(nr);var _newMap=newIdsGet();
   if(!_rg2Active&&S.nextTab==='prioritare'&&!_p1Active&&!_useActive&&_pp.orph.some(function(v){return v.pri;})){_rg2Active=true;nsec.style.cssText='display:flex;flex-direction:column';}if(S.nextTab==='prioritare'||S.nextTab==='all'){_pp.orph.forEach(function(v){var e=promoEl(v);e.style.order=_useActive?String(_useRank['v::'+v.st.id]!=null?_useRank['v::'+v.st.id]:9999):(_rg2Active?(v.pri==='u'?0:v.pri==='w'?1:2):-1);nsec.appendChild(e);});}
   var _bandColor=null;
@@ -6133,6 +6138,7 @@ function rBoard(){
     var _pf=(row.tname||'').match(/^([wWuU])[ .]/);
     if(_pf&&!isSel&&!isCalEv){if(/[uU]/.test(_pf[1])){r.style.background='#FECACA';r.style.color='#991B1B';r.style.fontWeight='700';}else{r.style.background='#E3C77A';}}
     if(isExpiredRow(row)&&!isSel&&!isCalEv){r.style.background='#FCA5A5';r.style.color='#7F1D1D';r.style.fontWeight='800';r.style.borderLeft='4px solid #DC2626';}
+    else if(isPendingRow(row)&&!isSel&&!isCalEv){r.style.background='#FEF9C3';r.style.borderLeft='4px solid #F59E0B';}
 
     // Buton explicit pentru salt în calendar (nu tap direct pe rând)
     if(isCalEv){
@@ -6193,7 +6199,7 @@ function rBoard(){
       attNextHandle(nh,idx,(row.isFree?'':row.pname+' › ')+row.tname);
     }
     r.appendChild(nh);
-    if(_rg2Active){var _pm=(row.tname||'').match(/^([wWuU])[ .]/);r.style.order=_pm?(/[uU]/.test(_pm[1])?0:1):2;if(isExpiredRow(row))r.style.order=-2;}
+    if(_rg2Active){var _pm=(row.tname||'').match(/^([wWuU])[ .]/);r.style.order=_pm?(/[uU]/.test(_pm[1])?0:1):2;if(isExpiredRow(row))r.style.order=-2;else if(isPendingRow(row))r.style.order=-1;}
     if(_p1Active){
       var _p1o=row.isFree?_p1Names.length:(_p1OrderMap[row.pname]!=null?_p1OrderMap[row.pname]:0);
       if(S.nextTab==='cumul'){r.style.order=String(_p1o*10+(_rowCat==='prioritare'?1:_rowCat==='zona2'?2:3));if(!isSel&&!isCalEv)r.style.background=_rowCat==='prioritare'?'#DCFCE7':_rowCat==='zona2'?'#FEF9C3':'#F1F5F9';}else r.style.order=_p1o;
@@ -6218,7 +6224,6 @@ function rBoard(){
     if(row.warn) tn.style.color='#92400E';
     if(isExpiredRow(row)){tn.style.color='#7F1D1D';tn.style.fontWeight='800';}
     r.appendChild(tn);
-    maybeAddAlarmBtn(r,row.tname); // V187: ⏰ alarmă în aplicația Ceas, pentru rândurile cu oră
     // Dublu tap/click editare inline — atașat pe RÂND (r), nu pe tnEl
     // Motiv: renderTaskText() inserează noduri <a> care blochează dblclick pe tnEl
     (function(rowSnap, tnEl, rowEl){
@@ -10626,7 +10631,7 @@ function syncTermCopies(){
       d=new Date(d.getFullYear(),d.getMonth(),d.getDate());
       return Math.round((d-today)/86400000);
     }
-    _termExp={};
+    _termExp={};_termPend={};
     var srcs={};
     S.freeTasks.forEach(function(f){
       var id=f.id||'';
@@ -10637,7 +10642,7 @@ function syncTermCopies(){
       }
       var nm=f.name||'';
       if(!nm.trim()||/^\*[123]/.test(nm))return;
-      srcs['tc::'+id]={src:{free:true,id:id},label:termDotsToSpaces(nm.split('\n')[0]),days:dayDiff(nm),exp:termExpired(nm),red:f.zone==='red'};
+      srcs['tc::'+id]={src:{free:true,id:id},label:termDotsToSpaces(nm.split('\n')[0]),days:dayDiff(nm),st:timeState(nm,f.modifiedTs||f.ts),red:f.zone==='red'};
     });
     S.items.forEach(function(p){
       if(p.type!=='project')return;
@@ -10645,10 +10650,15 @@ function syncTermCopies(){
         if(t.status!=='next')return;
         var nm=(t.name||'').replace(/^\*\s*/,'');
         if(!nm.trim())return;
-        srcs['tc::'+t.id]={src:{projectId:p.id,taskId:t.id},label:termDotsToSpaces(p.name+' › '+nm.split('\n')[0]),days:dayDiff(nm),exp:termExpired(nm),red:t.zone==='red'};
+        srcs['tc::'+t.id]={src:{projectId:p.id,taskId:t.id},label:termDotsToSpaces(p.name+' › '+nm.split('\n')[0]),days:dayDiff(nm),st:timeState(nm,t.modifiedTs||t.ts),red:t.zone==='red'};
       });
     });
-    Object.keys(srcs).forEach(function(cid){if(srcs[cid].exp)_termExp[cid]=1;});
+    Object.keys(srcs).forEach(function(cid){
+      var s=srcs[cid];if(s.cal)return;
+      var real=cid.slice(4);
+      if(s.st==='exp'){_termExp[cid]=1;_termExp[real]=1;}
+      else if(s.st==='pend'){_termPend[cid]=1;_termPend[real]=1;}
+    });
     var changed=false,rm={},have={};
     S.freeTasks.forEach(function(c){
       if(!c.tsrc)return;
@@ -10851,8 +10861,9 @@ function mkSimpleSelBar(){
   return sb;
 }
 // ══ V187: subtaskuri promovate roz, ✕ depromovare, 🗑 în selecție, /c10:13, ⏰ alarmă, termene expirate ══
-var _termExp={};
-function isExpiredRow(row){return !!(row&&row.isFree&&_termExp[row.id]);}
+var _termExp={},_termPend={};
+function isExpiredRow(row){return !!(row&&_termExp[row.isFree?row.id:row.taskId]);}
+function isPendingRow(row){return !!(row&&_termPend[row.isFree?row.id:row.taskId]);}
 function timeInText(t){
   var m=String(t||'').match(/(?:^|[^\d:.])(\d{1,2}):(\d{1,2})(?!\d)/);
   if(!m)return null;
@@ -10860,46 +10871,30 @@ function timeInText(t){
   if(h>23||mi>59)return null;
   return {h:h,m:mi};
 }
-// expirat = data trecută (la intervale: data de sfârșit) sau data de azi cu ora din text trecută
-function termExpired(name){
-  var d=extractDateFromRow({tname:name,isFree:true,id:''});
-  if(!d)return false;
+// V188: starea unui rând după dată / oră: 'exp' (depășit), 'pend' (azi, ora încă nu a venit) sau null.
+// Fără dată în text, ziua e cea a ultimei editări (baseTs); la intervale contează data de sfârșit.
+function timeState(name,baseTs){
   var now=new Date(),t0=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-  var end=new Date(d.getFullYear(),d.getMonth(),d.getDate());
-  var iv=String(name).match(RE_INTERVAL);
-  if(iv){var de=new Date(now.getFullYear(),parseInt(iv[4],10)-1,parseInt(iv[3],10));if(!isNaN(de.getTime()))end=de;}
-  var diff=Math.round((end-t0)/86400000);
-  if(diff<0)return true;
-  if(diff===0){var tm=timeInText(name);if(tm&&tm.h*60+tm.m<now.getHours()*60+now.getMinutes())return true;}
-  return false;
-}
-// alarmă în aplicația Ceas (intent Android SET_ALARM); cere o atingere pe ⏰, nu pornește singură
-function setPhoneAlarm(h,mi,text){
-  var d=extractDateFromRow({tname:text,isFree:true,id:''});
+  var tm=timeInText(name);
+  var d=extractDateFromRow({tname:name,isFree:true,id:''});
+  var diff;
   if(d){
-    var t0=new Date();t0.setHours(0,0,0,0);
-    var dd=new Date(d.getFullYear(),d.getMonth(),d.getDate());
-    if(Math.round((dd-t0)/86400000)>0){fbToast('⏰ Alarma nu se poate pune pe altă zi — folosește 📅 Calendar','#1E2130','#F59E0B',4500);return;}
+    var end=new Date(d.getFullYear(),d.getMonth(),d.getDate());
+    var iv=String(name).match(RE_INTERVAL);
+    if(iv){var de=new Date(now.getFullYear(),parseInt(iv[4],10)-1,parseInt(iv[3],10));if(!isNaN(de.getTime()))end=de;}
+    diff=Math.round((end-t0)/86400000);
+  } else {
+    if(!tm)return null;
+    var bd=new Date(baseTs||Date.now());
+    bd=new Date(bd.getFullYear(),bd.getMonth(),bd.getDate());
+    diff=Math.round((bd-t0)/86400000);
+    if(diff>0)diff=0;
   }
-  var msg=String(text||'').split('\n')[0].replace(/\s+/g,' ').slice(0,60);
-  var hh=(h<10?'0':'')+h+':'+(mi<10?'0':'')+mi;
-  var url='intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR='+h+';i.android.intent.extra.alarm.MINUTES='+mi+';S.android.intent.extra.alarm.MESSAGE='+encodeURIComponent(msg)+';end';
-  traceLog('X126 alarma '+hh+' "'+msg.slice(0,25)+'"');
-  fbToast('⏰ Cer alarma de la '+hh+' în aplicația Ceas…','#0F2A1A','#10B981',3500);
-  try{window.location.href=url;}catch(e){fbToast('⏰ Nu am putut deschide aplicația Ceas','#1A0A0A','#EF4444',4000);}
+  if(diff<0)return 'exp';
+  if(diff===0&&tm)return (tm.h*60+tm.m<now.getHours()*60+now.getMinutes())?'exp':'pend';
+  return null;
 }
-function maybeAddAlarmBtn(rowEl,text){
-  var tm=timeInText(text);
-  if(!tm)return;
-  var btn=document.createElement('button');
-  btn.textContent='⏰';
-  btn.title='Alarmă la '+(tm.h<10?'0':'')+tm.h+':'+(tm.m<10?'0':'')+tm.m+' în aplicația Ceas';
-  btn.style.cssText='background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;border-radius:6px;padding:5px 8px;font-size:14px;cursor:pointer;flex-shrink:0;touch-action:manipulation;min-width:34px;min-height:34px';
-  function go(e){e.stopPropagation();e.preventDefault();setPhoneAlarm(tm.h,tm.m,text);}
-  btn.addEventListener('click',go);
-  btn.addEventListener('touchend',go,{passive:false});
-  rowEl.appendChild(btn);
-}
+function termExpired(name){return timeState(name,Date.now())==='exp';}
 // depromovare: scoate prefixul N / N+U / N+W; taskul-tată revine din Wait doar dacă nu mai are subtaskuri promovate
 function depromoteCore(ids){
   var parents={},n=0,now=Date.now();
@@ -10931,20 +10926,38 @@ function depromoteOne(id){
 HELP_ADD_TXT+=`
   Ora singură (V187)
     /c10:13   azi la 10:13 (ore și minute cu 1–2 cifre; 9:5 = 9:05)
-    rândurile cu oră au și ⏰: deschide aplicația Ceas cu alarma
-    precompletată (doar pentru azi; pentru altă zi folosește 📅)`;
+    orice rând cu o oră (h:m) are și 📅: evenimentul pe azi la acea
+    oră, în Google Calendar (setează în Calendar notificarea
+    implicită „la ora evenimentului")`;
 HELP_SUB_TXT+=`
   Subtask promovat (V187)
     rând roz în arbore; taskul tată din Wait e și el roz
     în Prioritare, ✕ pe rândul promovat = depromovare`;
 HELP_NEXT_TXT+=`
-EXPIRATE (V187)
-  Termenele cu data trecută sau cu ora de azi trecută apar roșii,
-  îngroșate, în vârful Prioritare (copii legate; ștergi copia →
-  se șterge și originalul).
+EXPIRATE (V187, V188)
+  Rândurile cu data trecută sau cu ora trecută apar roșii, îngroșate,
+  în vârful Prioritare. Fără dată în text, ziua e cea a ultimei
+  editări. Rescrii o oră nouă → trece în zona galbenă de sub roșu
+  (în așteptare); când ora trece, redevine roșu. Se actualizează la
+  fiecare minut. Copiile din Termene: ștergi copia → se șterge și
+  originalul.
 SELECȚIE
   🗑 Șterge (rândul 3): taskuri libere șterse, de proiect Terminat,
   copii legate cu tot cu original, subtaskuri promovate depromovate.`;
+// V188: roșul / galbenul se recalculează singure (la 60 s și la revenirea în aplicație), fără să întrerupă editarea
+function termSig(){return Object.keys(_termExp).sort().join(',')+'|'+Object.keys(_termPend).sort().join(',')+'|'+S.freeTasks.length;}
+function termTick(){
+  try{
+    if(_shareLaunch||document.hidden||overlayOpen())return;
+    var ae=document.activeElement;
+    if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'))return;
+    var before=termSig();
+    syncTermCopies();
+    if(termSig()!==before)render();
+  }catch(_){}
+}
+setInterval(termTick,60000);
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')setTimeout(termTick,300);});
 function render(){var _t0=performance.now();if(!S.selectMode)S.selFull=false;syncWaitCopies();syncTermCopies();scanPushCmd();promoSweep();var _t1=performance.now();
   const app=document.getElementById('app');app.innerHTML='';
   app.appendChild(
