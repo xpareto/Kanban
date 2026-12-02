@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="theme-color" content="#1A1D2E"/>
-<title>Project Board V188</title>
+<title>Project Board V189</title>
 <meta property="og:title" content="Project Board"/>
 <meta property="og:description" content="Kanban board pentru managementul proiectelor"/>
 <meta property="og:image" content="https://xpareto.github.io/Kanban/icon-512.png"/>
@@ -1563,6 +1563,7 @@ async function calFetchEvents(token){
   var tomorrowF=td2F.getFullYear()+'-'+String(td2F.getMonth()+1).padStart(2,'0')+'-'+String(td2F.getDate()).padStart(2,'0');
   var events=allItems.filter(function(ev){
     if(!ev.summary||!ev.summary.trim()) return false;
+    if(ev.extendedProperties&&ev.extendedProperties.private&&ev.extendedProperties.private.kanbanId) return false; // V189: evenimentele create de aplicație nu se importă înapoi
     if(/^Tasks for\b/i.test(ev.summary.trim())) return false;
     if(ev.recurrence){
       var rr=ev.recurrence.join(' ').toUpperCase();
@@ -2487,6 +2488,7 @@ function attCard(node,tid,pid,colId,tn){
 // ── CRUD ──
 function archProj(id){
   const p=S.items.find(x=>x.id===id);
+  if(p&&p.type==='project')(p.tasks||[]).forEach(function(t){if(t.gcal&&t.gcal.id)gcalQueueDel(t.gcal.id);});
   if(p?.type==='project')je({kind:'project-archive',projectName:p.name,tasks:p.tasks,ts:Date.now()});
   S.nextOrder=S.nextOrder.filter(x=>!(x.type==='proj'&&x.projectId===id));lw(NK,S.nextOrder);
   S.waitOrder=S.waitOrder.filter(x=>!(x.type==='proj'&&x.projectId===id));lw(WK,S.waitOrder);
@@ -2496,6 +2498,7 @@ function delSec(id){S.items=S.items.filter(x=>x.id!==id);save();render();}
 function delTask(pid,tid){
   const proj=S.items.find(x=>x.id===pid);
   const task=proj?(proj.tasks||[]).find(t=>t.id===tid):null;
+  if(task&&task.gcal&&task.gcal.id)gcalQueueDel(task.gcal.id);
   if(task) je({kind:'task-delete',taskName:task.name,projectName:proj?proj.name:'',note:task.note||'',pid:pid,tid:tid,taskSnap:JSON.stringify(task),ts:Date.now()});
   S.nextOrder=S.nextOrder.filter(x=>!(x.type==='proj'&&x.projectId===pid&&x.taskId===tid));lw(NK,S.nextOrder);
   S.waitOrder=S.waitOrder.filter(x=>!(x.type==='proj'&&x.projectId===pid&&x.taskId===tid));lw(WK,S.waitOrder);
@@ -2515,7 +2518,7 @@ function addWaitFree(){
 function delWaitFree(id){
   var _wl=S.waitFreeTasks.find(function(x){return x.id===id;});
   if(_wl&&_wl.src){if(_wl.src.free&&S.freeTasks.some(function(x){return x.id===_wl.src.id;})){delFree(_wl.src.id);return;}if(!_wl.src.free){markDone(_wl.src.projectId,_wl.src.taskId,'next');return;}}
-  const f=S.waitFreeTasks.find(x=>x.id===id);if(f)jeFreeDelete(f,Date.now(),'wait');
+  const f=S.waitFreeTasks.find(x=>x.id===id);if(f&&f.gcal&&f.gcal.id)gcalQueueDel(f.gcal.id);if(f)jeFreeDelete(f,Date.now(),'wait');
   S.waitFreeTasks=S.waitFreeTasks.filter(x=>x.id!==id);
   S.waitOrder=S.waitOrder.filter(x=>!(x.type==='free'&&x.id===id));
   lw(WFK,S.waitFreeTasks);lw(WK,S.waitOrder);save();render();
@@ -2993,6 +2996,7 @@ function delFree(id,quiet){
     if(isCalEv) je({kind:'cal-event-check',taskName:f.name,ts:Date.now()});
     else jeFreeDelete(f,Date.now());
   }
+  if(f&&f.gcal&&f.gcal.id)gcalQueueDel(f.gcal.id);
   markDeleted(id);
   S.freeTasks=S.freeTasks.filter(x=>x.id!==id);
   S.nextOrder=S.nextOrder.filter(x=>!(x.type==='free'&&x.id===id));
@@ -3354,14 +3358,17 @@ function maybeAddCalBtn(rowEl, taskName, saveFn){
   }
   if(!parsed) return;
   var btn=document.createElement('button');
-  btn.textContent='📅';
+  var _o1=(function(){var id=rowEl.dataset&&(rowEl.dataset.fid||rowEl.dataset.fwid||rowEl.dataset.tid);var o=id?ownerById(id):null;return o?gcalResolve(o):null;})();
+  btn.textContent=(_o1&&_o1.gcal)?'📅✓':'📅';
   btn.title='Seteaza/modifica alarma Google Calendar ('+parsed.full+')';
   btn.style.cssText='background:#DBEAFE;color:#1D4ED8;border:1px solid #93C5FD;border-radius:6px;padding:5px 8px;font-size:14px;cursor:pointer;flex-shrink:0;touch-action:manipulation;min-width:34px;min-height:34px';
   function doCalendar(e){
     e.stopPropagation();e.preventDefault();
     var cleanTitle=isNew?stripCalCmd(taskName):taskName.replace(RE_CALFMT,'').replace(/\s{2,}/g,' ').trim();
     var url=buildGCalUrl(cleanTitle,parsed);
-    window.open(url,'_blank');
+    var _oid0=(rowEl.dataset&&(rowEl.dataset.fid||rowEl.dataset.fwid||rowEl.dataset.tid))||'';
+    var _own0=_oid0?ownerById(_oid0):null;if(_own0)_own0=gcalResolve(_own0);
+    if(!_own0)window.open(url,'_blank');
     if(isNew){
       // Prima setare: înlocuiește /c cu 📅 + dată
       // Dzs: dacă vine din literă (/cl /cmi etc.) folosim ZZ.LL numeric, nu ZZ.mon
@@ -3380,6 +3387,7 @@ function maybeAddCalBtn(rowEl, taskName, saveFn){
       triggerAutoSort(newName,false);
     }
     // Dacă deja setat (📅 format) — nu modificăm textul, doar redeschide Calendar
+    if(_own0)gcalPress(_own0,false,_own0,url); // V189: eveniment direct prin API-ul Calendar (fallback: linkul clasic)
   }
   btn.addEventListener('click',doCalendar);
   btn.addEventListener('touchend',function(e){e.preventDefault();doCalendar(e);},{passive:false});
@@ -4345,9 +4353,10 @@ function showSubtasksOverlay(ownerLabel, subtasksArr, persistFn){
       }
       var bUp=mini('▲','Mută sus',function(){moveSib(-1);});
       var bDown=mini('▼','Mută jos',function(){moveSib(1);});
-      var bDel=mini('✕','Șterge',function(){subtasksArr.splice(idx,1);persistFn();renderList();},'#F87171');
+      var bDel=mini('✕','Șterge',function(){if(st.gcal&&st.gcal.id)gcalQueueDel(st.gcal.id);subtasksArr.splice(idx,1);persistFn();renderList();},'#F87171');
       var bNote=mini('✎','Notă subtask',function(){var _ow=ownerNow();_noteSub=_ow?{oid:_ow.id,sid:st.id}:null;showNoteOverlay(st.text,st.note||'','',function(n){st.note=n;persistFn();renderList();});},(st.note&&st.note.trim())?'#F59E0B':null);
       ap(btnsWrap,bNote,bOutdent,bIndent,bUp,bDown,bDel);
+      var _scb=subCalBtn(st,(ownerNow()||{}),function(){persistFn();renderList();});if(_scb)btnsWrap.insertBefore(_scb,btnsWrap.firstChild);
       var hdl=document.createElement('span');hdl.textContent='⠿';hdl.title='Trage pentru a muta';hdl.style.cssText='font-size:17px;color:#8B8FA8;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;flex-shrink:0;padding:0 4px;margin-top:0;line-height:1.3';attachSubDrag(hdl,idx,st);
       var colB=document.createElement('span');colB.style.cssText='width:18px;flex-shrink:0;text-align:center;font-size:13px;color:#A78BFA;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;line-height:1.5';
       if(_hasK){colB.textContent=st.col?'▸':'▾';colB.title=st.col?'Arată copiii':'Ascunde copiii';var togCol=function(e){e.stopPropagation();e.preventDefault();st.col=!st.col;persistFn();renderList();};colB.addEventListener('click',togCol);colB.addEventListener('touchend',togCol,{passive:false});}
@@ -4391,7 +4400,7 @@ function showSubtasksOverlay(ownerLabel, subtasksArr, persistFn){
   var bCln=hb('🧹','#F87171',function(){
     var o=ownerNow();if(!o)return;var arr=subtasksArr;
     var del=arr.map(function(x,i){if(!x.done||/^[*?]/.test((x.text||'').trim()))return false;for(var j=i+1;j<arr.length&&(arr[j].depth||0)>(x.depth||0);j++){if(!arr[j].done)return false;}return true;});
-    var gone=[];for(var i=arr.length-1;i>=0;i--){if(del[i]){gone.unshift(JSON.parse(JSON.stringify(arr[i])));arr.splice(i,1);}}
+    var gone=[];for(var i=arr.length-1;i>=0;i--){if(del[i]){if(arr[i].gcal&&arr[i].gcal.id)gcalQueueDel(arr[i].gcal.id);gone.unshift(JSON.parse(JSON.stringify(arr[i])));arr.splice(i,1);}}
     if(!gone.length){fbToast('Nimic de curățat (bifatele cu * sau ? rămân)','#1E2130','#9CA3AF',2500);return;}
     var pp=S.items.find(function(p){return p.type==='project'&&(p.tasks||[]).indexOf(o)>=0;});
     je({kind:'subtask-clean',taskName:(o.name||'').split('\n')[0],ownerId:o.id,pid:pp?pp.id:null,ownerKind:pp?'proj':'free',items:gone,ver:VERSION,ts:Date.now()});
@@ -4624,7 +4633,9 @@ function openAttachmentsFor(og0,label){
   bAdd.style.cssText='flex:1;background:#10B981;color:#04120A;border:none;border-radius:8px;padding:10px;font-weight:800;font-size:13px;cursor:pointer;touch-action:manipulation';
   var bLink=document.createElement('button');bLink.textContent='🔗 Link Drive';
   bLink.style.cssText='background:#2D3048;color:#A7F3D0;border:1px solid #10B981;border-radius:8px;padding:10px 12px;font-weight:700;font-size:12px;cursor:pointer;touch-action:manipulation';
-  addRow.appendChild(bAdd);addRow.appendChild(bLink);
+  var bCam=document.createElement('button');bCam.textContent='📷 Fotografie';
+  bCam.style.cssText='background:#2D3048;color:#A7F3D0;border:1px solid #10B981;border-radius:8px;padding:10px 12px;font-weight:700;font-size:12px;cursor:pointer;touch-action:manipulation';
+  addRow.appendChild(bAdd);addRow.appendChild(bCam);addRow.appendChild(bLink);
   var hint=document.createElement('div');
   hint.textContent='Fișierele se încarcă în Drive › ProjectBoard (private, max 25 MB). Scoaterea din task nu șterge fișierul din Drive.';
   hint.style.cssText='color:#6B7280;font-size:10px;margin-top:8px;line-height:1.5;flex-shrink:0';
@@ -4696,16 +4707,17 @@ function openAttachmentsFor(og0,label){
       }).catch(function(e){finishBusy();traceLog('X27 upload eroare: '+(e.message||e));setStatus('✕ '+(e.message||e),'#F87171');});
     });
   }
-  function doAddFile(){
+  function doAddFile(cam){
     if(busy)return;
     var inp=document.createElement('input');inp.type='file';inp.style.display='none';document.body.appendChild(inp);
+    if(cam===true){inp.accept='image/*';inp.setAttribute('capture','environment');}
     function rm(){if(inp.parentNode)inp.parentNode.removeChild(inp);}
     inp.addEventListener('cancel',rm);
     inp.addEventListener('change',function(){
       var f=inp.files&&inp.files[0];rm();
       if(!f)return;
       if(f.size>DRV_MAX){setStatus('✕ Fișier prea mare ('+fmtSize(f.size)+'); maxim 25 MB','#F87171');return;}
-      promptAttachName('📎 Nume atașament',f.name,f.name,function(name){startUpload(f,name);});
+      promptAttachName(cam===true?'📷 Nume fotografie':'📎 Nume atașament',cam===true?camPhotoName(f):f.name,f.name,function(name){startUpload(f,name);});
     });
     inp.click();
   }
@@ -4720,7 +4732,8 @@ function openAttachmentsFor(og0,label){
     });
   }
   function doClose(){if(ov&&ov.parentNode)ov.parentNode.removeChild(ov);render();}
-  bAdd.addEventListener('click',doAddFile);
+  bAdd.addEventListener('click',function(){doAddFile(false);});
+  bCam.addEventListener('click',function(){doAddFile(true);});
   bLink.addEventListener('click',doAddLink);
   closeBtn.addEventListener('click',doClose);
   closeBtn.addEventListener('touchend',function(e){e.preventDefault();doClose();},{passive:false});
@@ -4848,7 +4861,7 @@ function showNoteOverlay(taskTitle, currentNote, taskText, saveFn, draftText){
     notePreviewWrap.style.display='block';
     
     urls.forEach(function(url,i){
-      var stars='★'.repeat(i+1);
+      var stars=linkTag(i);
       var row2=document.createElement('div');
       row2.style.cssText='display:flex;align-items:flex-start;gap:6px;margin-bottom:4px';
       var lbl=document.createElement('span');
@@ -6086,9 +6099,9 @@ function rBoard(){
   }
   // Benzi de culoare *1/*2/*3
   var _rg2Active=false;
-  if(S.nextTab==='prioritare'&&!_p1Active&&!_useActive){nr.forEach(function(rr){if(getNextRowCategory(rr)==='prioritare'&&(/^[wWuU][ .]/.test(rr.tname||'')||promoList(rr).some(function(v){return v.pri;})||isExpiredRow(rr)||isPendingRow(rr)))_rg2Active=true;});if(_rg2Active)nsec.style.cssText='display:flex;flex-direction:column';}
+  if(S.nextTab==='prioritare'&&!_p1Active&&!_useActive){nr.forEach(function(rr){if(getNextRowCategory(rr)==='prioritare'&&(/^[wWuU][ .]/.test(rr.tname||'')||promoList(rr).some(function(v){return v.pri||promoState(v);})||isExpiredRow(rr)||isPendingRow(rr)))_rg2Active=true;});if(_rg2Active)nsec.style.cssText='display:flex;flex-direction:column';}
   var _pp=promoPlan(nr);var _newMap=newIdsGet();
-  if(!_rg2Active&&S.nextTab==='prioritare'&&!_p1Active&&!_useActive&&_pp.orph.some(function(v){return v.pri;})){_rg2Active=true;nsec.style.cssText='display:flex;flex-direction:column';}if(S.nextTab==='prioritare'||S.nextTab==='all'){_pp.orph.forEach(function(v){var e=promoEl(v);e.style.order=_useActive?String(_useRank['v::'+v.st.id]!=null?_useRank['v::'+v.st.id]:9999):(_rg2Active?(v.pri==='u'?0:v.pri==='w'?1:2):-1);nsec.appendChild(e);});}
+  if(!_rg2Active&&S.nextTab==='prioritare'&&!_p1Active&&!_useActive&&_pp.orph.some(function(v){return v.pri||promoState(v);})){_rg2Active=true;nsec.style.cssText='display:flex;flex-direction:column';}if(S.nextTab==='prioritare'||S.nextTab==='all'){_pp.orph.forEach(function(v){var e=promoEl(v);e.style.order=_useActive?String(_useRank['v::'+v.st.id]!=null?_useRank['v::'+v.st.id]:9999):(_rg2Active?(promoState(v)==='exp'?-2:promoState(v)==='pend'?-1:(v.pri==='u'?0:v.pri==='w'?1:2)):-1);nsec.appendChild(e);});}
   var _bandColor=null;
   var _firstFutureFound=false;
   nr.forEach((row,idx)=>{
@@ -6243,6 +6256,7 @@ function rBoard(){
         inp.focus();
         var _sdn=false;function saveEditTask(){if(_sdn)return;_sdn=true;
           var newTitle=inp.value.trim()||titleLine;
+          newTitle=tomorrowIfPast(newTitle,titleLine);
           var newName=urlLines.length?newTitle+'\n'+urlLines.join('\n'):newTitle;
           // /w → mută în Wait
           if(/\/w(?:\s|$)/i.test(newTitle)){
@@ -6556,7 +6570,7 @@ function rBoard(){
   wrSorted.forEach((row,idx)=>{
     const r=div('nrow');
     r.dataset.widx=idx;
-    if(row.isFree&&row.id) r.dataset.fwid=row.id;
+    if(row.isFree&&row.id) r.dataset.fwid=row.id;else if(!row.isFree&&row.taskId) r.dataset.tid=row.taskId;
     // W1: colorare după vârstă pentru free tasks din WAIT
     if(row.isFree){
       var _wft=S.waitFreeTasks.find(function(x){return x.id===row.id;});
@@ -8023,7 +8037,7 @@ function editSelectedSingleTask(){
     var v=ta.value.trim();
     doClose();
     if(!v) return;
-    var vw=addWeekday(resolveCalCmd(v));
+    var vw=addWeekday(resolveCalCmd(tomorrowIfPast(v,currentName)));
     if(isFree){
       var ft2=S.freeTasks.find(function(x){return x.id===fid;});
       if(ft2){var _on3=ft2.name;ft2.name=vw;ft2.modifiedTs=Date.now();lw(FK,S.freeTasks);checkAndCreateFinalizare(vw);onDateAdded(true,null,ft2.id,_on3,vw);}
@@ -8490,6 +8504,8 @@ function promptShareTitle(sname,cb){
 function promoEl(v){
   var r=div('nrow'),key='v::'+v.st.id;
   r.style.cssText='border:2px dotted #10B981;background:'+(v.pri==='u'?'#FECACA':v.pri==='w'?'#E3C77A':'#ECFDF5')+';margin:3px 6px;border-radius:8px';
+  var _ps=promoState(v);
+  if(_ps==='exp'){r.style.background='#FCA5A5';r.style.borderColor='#DC2626';}else if(_ps==='pend'){r.style.background='#FEF9C3';r.style.borderColor='#F59E0B';}
   if(S.selectedNext[key])r.classList.add('sel-on');
   var cb=document.createElement('button');cb.textContent='✓';cb.style.cssText='background:#DCFCE7;color:#166534;border:1px solid #BBF7D0;border-radius:6px;padding:5px 9px;font-size:14px;font-weight:700;cursor:pointer;flex-shrink:0;min-width:34px;min-height:34px';
   cb.addEventListener('click',function(e){e.stopPropagation();e.preventDefault();promoDone(v.st,v.owner,v.kind);});
@@ -8521,11 +8537,12 @@ function promoEl(v){
   xbp.style.cssText='background:none;border:none;color:#9CA3AF;cursor:pointer;font-size:12px;padding:4px;flex-shrink:0;touch-action:manipulation';
   function oxp(e){e.stopPropagation();e.preventDefault();depromoteOne(v.st.id);}
   xbp.addEventListener('click',oxp);xbp.addEventListener('touchend',oxp,{passive:false});
+  var _pcb=subCalBtn(v.st,v.owner,null);if(_pcb)r.appendChild(_pcb);
   r.appendChild(t);r.appendChild(sbt);r.appendChild(sbt2);r.appendChild(sbn);r.appendChild(xbp);return r;
 }
 function promoAppend(container,list,parentEl){
   if(!list)return;var ref=parentEl;
-  list.forEach(function(v){var e=promoEl(v);if(parentEl.style.order!==''){e.style.order=v.pri?(v.pri==='u'?0:1):parentEl.style.order;}container.insertBefore(e,ref.nextSibling);ref=e;});
+  list.forEach(function(v){var e=promoEl(v);if(parentEl.style.order!==''){var _pst=promoState(v);e.style.order=_pst==='exp'?-2:(_pst==='pend'?-1:(v.pri?(v.pri==='u'?0:1):parentEl.style.order));}container.insertBefore(e,ref.nextSibling);ref=e;});
 }
 function promoMergeSplit(nr,greens){
   var pp=promoPlan(nr),out=pp.orph.slice();
@@ -9480,7 +9497,7 @@ function openEntityEditor(res,goFn){
   btn('✓ Salv','#F59E0B','#1A1D2E',function(){
     var v=nameTa.value.trim();close();
     if(v){
-      if(isTask)v=addWeekday(resolveCalCmd(v));
+      if(isTask)v=addWeekday(resolveCalCmd(tomorrowIfPast(v,obj.name)));
       var _oldNm=obj.name;obj.name=v;
       if(hasNote)obj.note=noteTa.value;
       touchUse(obj.id);
@@ -10302,7 +10319,7 @@ function mkLinksBox(){
     box.style.display='block';
     urls.forEach(function(url,i){
       var row=document.createElement('div');row.style.cssText='display:flex;align-items:flex-start;gap:6px;margin-bottom:4px';
-      var lb=document.createElement('span');lb.textContent='★'.repeat(i+1);lb.style.cssText='font-size:11px;color:#F59E0B;flex-shrink:0;margin-top:2px';
+      var lb=document.createElement('span');lb.textContent=linkTag(i);lb.style.cssText='font-size:11px;color:#F59E0B;flex-shrink:0;margin-top:2px';
       var a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=url.length>60?url.slice(0,60)+'…':url;
       a.style.cssText='font-size:11px;color:#60A5FA;word-break:break-all;text-decoration:underline';
       row.appendChild(lb);row.appendChild(a);box.appendChild(row);
@@ -10602,7 +10619,7 @@ function subLinkMarks(st,urls){
   var found=(st.note||'').match(/https?:\/\/[^\s]+/g)||[],idx=[];
   found.forEach(function(u){var i=urls.indexOf(u);if(i>=0&&idx.indexOf(i)<0)idx.push(i);});
   idx.sort(function(a,b){return a-b;});
-  return idx.map(function(i){return '★'.repeat(i+1);}).join(',');
+  return idx.map(function(i){return linkTag(i);}).join(',');
 }
 // X121: punctele din date devin spații (12.3.2026 → 12 3 2026; 21.mai → 21 mai), ca textul să nu mai fie recunoscut ca termen
 function termDotsToSpaces(s){
@@ -10642,7 +10659,7 @@ function syncTermCopies(){
       }
       var nm=f.name||'';
       if(!nm.trim()||/^\*[123]/.test(nm))return;
-      srcs['tc::'+id]={src:{free:true,id:id},label:termDotsToSpaces(nm.split('\n')[0]),days:dayDiff(nm),st:timeState(nm,f.modifiedTs||f.ts),red:f.zone==='red'};
+      srcs['tc::'+id]={src:{free:true,id:id},label:termDotsToSpaces(nm.split('\n')[0]),days:dayDiff(nm),st:timeState(nm,f.modifiedTs||f.ts),red:f.zone==='red',obj:f};
     });
     S.items.forEach(function(p){
       if(p.type!=='project')return;
@@ -10650,7 +10667,7 @@ function syncTermCopies(){
         if(t.status!=='next')return;
         var nm=(t.name||'').replace(/^\*\s*/,'');
         if(!nm.trim())return;
-        srcs['tc::'+t.id]={src:{projectId:p.id,taskId:t.id},label:termDotsToSpaces(p.name+' › '+nm.split('\n')[0]),days:dayDiff(nm),st:timeState(nm,t.modifiedTs||t.ts),red:t.zone==='red'};
+        srcs['tc::'+t.id]={src:{projectId:p.id,taskId:t.id},label:termDotsToSpaces(p.name+' › '+nm.split('\n')[0]),days:dayDiff(nm),st:timeState(nm,t.modifiedTs||t.ts),red:t.zone==='red',obj:t};
       });
     });
     Object.keys(srcs).forEach(function(cid){
@@ -10666,6 +10683,26 @@ function syncTermCopies(){
       if(!s||(!c.man&&(s.days===null||s.days>TERM_AHEAD))){rm[c.id]=1;changed=true;return;} // copiile aduse manual (man) rămân cât există sursa
       have[c.id]=1;
       if(c.name===c.tsyn&&s.label!==c.tsyn){c.name=s.label;c.tsyn=s.label;c.modifiedTs=Date.now();changed=true;}
+    });
+    // X139: data și ora se reflectă între copie și sursă (doar dacă există perechea)
+    S.freeTasks.forEach(function(c){
+      if(!c.tsrc||rm[c.id])return;
+      var s=srcs[c.id];if(!s||s.cal||!s.obj)return;
+      var ds=normDT(s.obj.name),dc=normDT(c.name);
+      if(ds.skip||dc.skip)return;
+      var ss=(ds.date||'')+'|'+(ds.time||''),cs=(dc.date||'')+'|'+(dc.time||'');
+      if(c.tdt===undefined){c.tdt=ss;changed=true;return;}
+      if(cs===ss){if(c.tdt!==ss){c.tdt=ss;changed=true;}return;}
+      var nowTs=Date.now();
+      if(ss!==c.tdt){ // sursa s-a schimbat (sau ambele): sursa câștigă
+        c.name=applyDT(c.name,ds.date,ds.time,true);c.tdt=ss;c.modifiedTs=nowTs;changed=true;
+      } else { // copia s-a schimbat: se aplică pe sursă
+        var nn=addWeekday(applyDT(s.obj.name,dc.date,dc.time,false));
+        s.obj.name=nn;s.obj.modifiedTs=nowTs;c.tdt=cs;changed=true;
+        lw(SK,S.items);
+        traceLog('X139 data/ora copiei aplicate pe sursa: '+nn.slice(0,30));
+        triggerAutoSort(nn,false);
+      }
     });
     if(changed&&Object.keys(rm).length){
       S.freeTasks=S.freeTasks.filter(function(f){return !rm[f.id];});
@@ -10713,8 +10750,8 @@ function calCopyLabel(f){
 HELP_SEARCH.push(['Subtaskuri în rezultate','','Dacă textul căutat apare în subtaskuri sau în notele lor, sub taskul-tată se arată ↳ subtaskul și ✎ fragmentul din notă.']);
 HELP_SUB_TXT+=`
   Linkuri din notă (V184)
-    sub titlu, fereastra de linkuri are ★, ★★ …; dacă linkul e în nota
-    unui subtask, la sfârșitul textului lui apare numărul (ex. ★★,★★★)
+    sub titlu, fereastra de linkuri are *1), *2) …; dacă linkul e în nota
+    unui subtask, la sfârșitul textului lui apare numărul (ex. *2),*3))
   Ordine manuală (V184)
     .1  .l  .+n  .-n  .m/.f/.t  ▲ ▼ și tragerea cu ⠿ merg și pe
     subtaskurile cu număr X: după prima mutare lista rămâne în ordinea
@@ -10892,6 +10929,7 @@ function timeState(name,baseTs){
   }
   if(diff<0)return 'exp';
   if(diff===0&&tm)return (tm.h*60+tm.m<now.getHours()*60+now.getMinutes())?'exp':'pend';
+  if(diff>0&&diff<=2&&tm)return 'pend'; // V189 (R1): alertă cu oră în următoarele 2 zile = în așteptare
   return null;
 }
 function termExpired(name){return timeState(name,Date.now())==='exp';}
@@ -10945,20 +10983,307 @@ SELECȚIE
   🗑 Șterge (rândul 3): taskuri libere șterse, de proiect Terminat,
   copii legate cu tot cu original, subtaskuri promovate depromovate.`;
 // V188: roșul / galbenul se recalculează singure (la 60 s și la revenirea în aplicație), fără să întrerupă editarea
-function termSig(){return Object.keys(_termExp).sort().join(',')+'|'+Object.keys(_termPend).sort().join(',')+'|'+S.freeTasks.length;}
+var _termDirty=false;
+function promoStateSig(){
+  var a=[];
+  try{
+    getNR().forEach(function(r){promoList(r).forEach(function(v){var s=promoState(v);if(s)a.push(v.st.id+s);});});
+    promoWaitAll().forEach(function(v){var s=promoState(v);if(s)a.push(v.st.id+s);});
+  }catch(_){}
+  return a.sort().join(',');
+}
+function termSig(){return Object.keys(_termExp).sort().join(',')+'|'+Object.keys(_termPend).sort().join(',')+'|'+S.freeTasks.length+'|'+promoStateSig();}
+// V189 (X132): schimbările de stare (roșu/galben) se aplică singure; se amână doar cât editezi un rând sau ai un dialog deschis
 function termTick(){
   try{
-    if(_shareLaunch||document.hidden||overlayOpen())return;
-    var ae=document.activeElement;
-    if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'))return;
+    if(_shareLaunch||document.hidden)return;
     var before=termSig();
     syncTermCopies();
-    if(termSig()!==before)render();
-  }catch(_){}
+    if(termSig()!==before)_termDirty=true;
+    if(gcwValid())gcalReconcile();
+    if(!_termDirty)return;
+    var ae=document.activeElement;
+    var editing=ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&ae.closest&&ae.closest('.nrow,.prow,.tcell,.abar,.nadd-bar,#fab-overlay,.note-ov');
+    if(overlayOpen()||editing){traceLog('X132 tick: schimbare amânată ('+(editing?'editare':'dialog')+')');return;}
+    traceLog('X132 tick: stare schimbată -> render');
+    render();
+  }catch(e){traceLog('X132 tick eroare: '+(e.message||e));}
 }
 setInterval(termTick,60000);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')setTimeout(termTick,300);});
-function render(){var _t0=performance.now();if(!S.selectMode)S.selFull=false;syncWaitCopies();syncTermCopies();scanPushCmd();promoSweep();var _t1=performance.now();
+// ══ V189: Google Calendar API (X133/X134/X135), *N) (X136), fotografie (X137), mâine (X131), tick (X132), pereche (X139) ══
+function linkTag(i){return '*'+(i+1)+')';}
+function camPhotoName(f){
+  var d=new Date(),p=function(n){return (n<10?'0':'')+n;};
+  var ext=(String(f&&f.name||'').match(/\.[A-Za-z0-9]{1,5}$/)||['.jpg'])[0];
+  return 'Foto '+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+'.'+p(d.getMinutes())+ext;
+}
+// ── dată / oră în text: găsire, normalizare, aplicare ──
+var _MON={ian:1,feb:2,mar:3,apr:4,mai:5,iun:6,iul:7,aug:8,sep:9,oct:10,noi:11,nov:11,dec:12,jan:1,jun:6,jul:7};
+var _TM_RE=/(^|[^\d:.])(\d{1,2}):(\d{1,2})(?!\d)/;
+var _ZIS=['dum','lun','mar','mie','joi','vin','sam'];
+function findDateTok(t,noSpaced){
+  t=String(t||'');
+  var m,p;
+  m=t.match(/(^|[^\d.])(\d{1,2})\.(\d{1,2})(?!\d)/);
+  if(m&&+m[2]>=1&&+m[2]<=31&&+m[3]>=1&&+m[3]<=12){p=m.index+m[1].length;return {s:p,e:p+m[2].length+1+m[3].length,d:+m[2],mo:+m[3]};}
+  m=t.match(/(^|[^\d.])(\d{1,2})\.(ian|feb|mar|apr|mai|iun|iul|aug|sep|oct|noi|nov|dec|jan|jun|jul)/i);
+  if(m&&+m[2]>=1&&+m[2]<=31){p=m.index+m[1].length;return {s:p,e:p+m[2].length+1+m[3].length,d:+m[2],mo:_MON[m[3].toLowerCase()]};}
+  if(!noSpaced){
+    m=t.match(/(^|[^\d.:])(\d{1,2}) (\d{1,2})(?=$|[\s(),;])/);
+    if(m&&+m[2]>=1&&+m[2]<=31&&+m[3]>=1&&+m[3]<=12){p=m.index+m[1].length;return {s:p,e:p+m[2].length+1+m[3].length,d:+m[2],mo:+m[3]};}
+  }
+  return null;
+}
+function normDT(n){
+  n=String(n||'');
+  if(RE_INTERVAL.test(n))return {skip:true};
+  var d=findDateTok(n),tm=timeInText(n);
+  return {date:d?d.d+'.'+d.mo:null,time:tm?tm.h+':'+(tm.m<10?'0':'')+tm.m:null};
+}
+function applyDT(name,date,time,spaced){
+  var t=String(name||''),od=findDateTok(t);
+  if(date){
+    var dp=date.split('.'),dstr=spaced?dp[0]+' '+dp[1]:dp[0]+'.'+dp[1];
+    if(od){
+      var chg=(od.d!==+dp[0]||od.mo!==+dp[1]);
+      t=t.slice(0,od.s)+dstr+t.slice(od.e);
+      if(chg){
+        var zi=_ZIS[new Date(new Date().getFullYear(),+dp[1]-1,+dp[0],12,0,0).getDay()];
+        t=t.replace(/\((lun|mar|mie|joi|vin|sam|dum)\)/i,'('+zi+')');
+      }
+    } else {
+      var tmm=t.match(_TM_RE);
+      if(tmm){var tp=tmm.index+tmm[1].length;t=t.slice(0,tp)+dstr+' '+t.slice(tp);}
+      else t=t+' '+dstr;
+    }
+  }
+  if(time){
+    var q=time.split(':'),tstr=(+q[0])+':'+q[1];
+    var tm2=t.match(_TM_RE);
+    if(tm2){var s2=tm2.index+tm2[1].length;t=t.slice(0,s2)+tstr+t.slice(s2+tm2[2].length+1+tm2[3].length);}
+    else{
+      var nd=findDateTok(t);
+      if(nd){var pos=nd.e,wd=t.slice(pos).match(/^\s*\((?:lun|mar|mie|joi|vin|sam|dum)\)/i);if(wd)pos+=wd[0].length;t=t.slice(0,pos)+' '+tstr+t.slice(pos);}
+      else t=t+' '+tstr;
+    }
+  }
+  return t;
+}
+// X131: ora (fără dată în text) mai mică decât cea de acum, modificată de utilizator = mâine → data de mâine se inserează înaintea orei
+function tomorrowIfPast(nt,ot){
+  try{
+    nt=String(nt||'');
+    if(!nt||/\/c/i.test(nt))return nt;
+    var tm=timeInText(nt);if(!tm)return nt;
+    var nd=normDT(nt);if(nd.skip||nd.date)return nt;
+    var om=timeInText(ot||'');
+    if(om&&om.h===tm.h&&om.m===tm.m)return nt;
+    var now=new Date();
+    if(tm.h*60+tm.m>=now.getHours()*60+now.getMinutes())return nt;
+    var t=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+    var ds=t.getDate()+'.'+(t.getMonth()+1);
+    var res=nt.replace(_TM_RE,function(m,pre,h,mi){return pre+ds+' '+h+':'+mi;});
+    fbToast('⏰ Ora a trecut azi → am pus data de mâine ('+ds+')','#0F2A1A','#10B981',3500);
+    return res;
+  }catch(_){return nt;}
+}
+// subtaskuri promovate: aceeași stare (roșu / galben) ca la taskuri
+function promoState(v){return timeState(v.text,(v.st&&(v.st.mts||v.st.ts))||(v.owner&&v.owner.modifiedTs));}
+// ── Google Calendar API: eveniment legat de task / subtask (câmpul gcal:{id,at,sum}) ──
+var GCW_SCOPE='https://www.googleapis.com/auth/calendar.events',GCW_TK='pb-gcw-token',GCW_DEL='pb-gcal-del';
+var _gcwClient=null,_gcwPending=null,_gcBusy=false;
+function gcwValid(){try{var t=JSON.parse(localStorage.getItem(GCW_TK)||'null');if(t&&t.t&&t.exp&&Date.now()<t.exp-60000)return t.t;}catch(_){}return null;}
+// ATENȚIE: fără token valid, apelată dintr-un tap al utilizatorului (fereastra Google)
+function gcwToken(cb){
+  var t=gcwValid();if(t){cb(null,t);return;}
+  drvLoadGIS(function(err){
+    if(err){cb(err);return;}
+    try{
+      if(!_gcwClient){
+        var cfg={client_id:GCAL_CLIENT_ID,scope:GCW_SCOPE,
+          callback:function(resp){
+            var p=_gcwPending;_gcwPending=null;if(!p)return;
+            if(resp&&resp.access_token){lsSet(GCW_TK,JSON.stringify({t:resp.access_token,exp:Date.now()+parseInt(resp.expires_in||3600,10)*1000}));p(null,resp.access_token);}
+            else p(new Error((resp&&(resp.error_description||resp.error))||'Autorizare refuzată'));
+          },
+          error_callback:function(er){
+            var p=_gcwPending;_gcwPending=null;if(!p)return;
+            p(new Error(er&&er.type==='popup_closed'?'Fereastra de autorizare a fost închisă':'Autorizare eșuată'+(er&&er.type?' ('+er.type+')':'')));
+          }};
+        var em=localStorage.getItem('pb-cal-email');if(em)cfg.hint=em;
+        _gcwClient=google.accounts.oauth2.initTokenClient(cfg);
+      }
+      _gcwPending=cb;_gcwClient.requestAccessToken({prompt:''});
+    }catch(e){_gcwPending=null;cb(e);}
+  });
+}
+function gcalFmtLocal(d){var p=function(n){return (n<10?'0':'')+n;};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':00';}
+function gcalBody(at,sum,oid){
+  var m=String(at).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  var st=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]);
+  var en=new Date(st.getTime()+30*60000);
+  var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(_){}
+  var b={summary:sum,start:{dateTime:gcalFmtLocal(st)},end:{dateTime:gcalFmtLocal(en)},
+    reminders:{useDefault:false,overrides:[{method:'popup',minutes:0}]},
+    extendedProperties:{private:{kanbanId:String(oid)}}};
+  if(tz){b.start.timeZone=tz;b.end.timeZone=tz;}
+  return b;
+}
+async function gcalApi(tok,method,id,body){
+  var url='https://www.googleapis.com/calendar/v3/calendars/primary/events'+(id?'/'+encodeURIComponent(id):'');
+  var r=await fetch(url,{method:method,headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){try{localStorage.removeItem(GCW_TK);}catch(_){}}
+  var j=null,ct=(r.headers&&r.headers.get&&r.headers.get('content-type'))||'';
+  if(r.status!==204&&ct.indexOf('json')<0)return {status:0,ok:false,json:null}; // sw.js întoarce index.html când fetch-ul pică offline
+  try{j=await r.json();}catch(_){}
+  return {status:r.status,ok:r.ok,json:j};
+}
+function gcalErr(r){var m=r&&r.json&&r.json.error&&(r.json.error.message||r.json.error.status);return 'Calendar '+(r&&r.status?r.status:'fără conexiune')+(m?': '+m:'');}
+function gcalTitle(s){
+  var t=String(s||'').split('\n')[0];
+  t=t.replace(/^\*+\s*/,'').replace(/^[wWuU][ .]\s*/,'').replace(/\/c\S*(\s+\d{1,2}:\d{1,2})?/ig,'').replace(/\s{2,}/g,' ').trim();
+  return t||'Kanban';
+}
+// {at:'AAAA-LL-ZZTHH:MM',sum} sau null dacă textul nu are dată / oră; fără dată: ziua evenimentului existent, altfel azi
+function gcalDesired(text,prevAt){
+  var t=String(text||''),tm=timeInText(t);
+  var d=extractDateFromRow({tname:t,isFree:true,id:''});
+  if(!d&&!tm)return null;
+  var base=null;
+  if(d)base=new Date(d.getFullYear(),d.getMonth(),d.getDate());
+  else if(prevAt){var m=String(prevAt).match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)base=new Date(+m[1],+m[2]-1,+m[3]);}
+  if(!base){var n=new Date();base=new Date(n.getFullYear(),n.getMonth(),n.getDate());}
+  var p=function(x){return (x<10?'0':'')+x;};
+  var hh=tm?tm.h:9,mi=tm?tm.m:0;
+  return {at:base.getFullYear()+'-'+p(base.getMonth()+1)+'-'+p(base.getDate())+'T'+p(hh)+':'+p(mi),sum:gcalTitle(t)};
+}
+function gcalOwnerText(o,isSub){if(!isSub)return o.name||'';var pp=parsePromo(o.text||'');return pp?pp.body:(o.text||'');}
+function gcalGone(o,isSub){return isSub?!!o.done:(o.status==='done');}
+function gcalResolve(o){ // copia legată din Prioritare → sursa ei
+  if(o&&o.tsrc){var s=o.tsrc,so=s.free?ownerById(s.id):ownerById(s.taskId);if(so)return so;}
+  return o;
+}
+async function gcalSyncOne(tok,o,isSub,force){
+  var want=gcalGone(o,isSub)?null:gcalDesired(gcalOwnerText(o,isSub),o.gcal&&o.gcal.at);
+  if(!want){
+    if(o.gcal&&o.gcal.id){
+      var rd=await gcalApi(tok,'DELETE',o.gcal.id);
+      if(rd.ok||rd.status===404||rd.status===410){o.gcal=null;return {ok:true,res:'del'};}
+      return {ok:false,status:rd.status,msg:gcalErr(rd)};
+    }
+    return {ok:true,res:'none'};
+  }
+  if(!o.gcal||!o.gcal.id){
+    var rc=await gcalApi(tok,'POST','',gcalBody(want.at,want.sum,o.id));
+    if(rc.ok&&rc.json&&rc.json.id){o.gcal={id:rc.json.id,at:want.at,sum:want.sum};return {ok:true,res:'new',want:want};}
+    return {ok:false,status:rc.status,msg:gcalErr(rc)};
+  }
+  if(o.gcal.at===want.at&&o.gcal.sum===want.sum&&!force)return {ok:true,res:'same',want:want};
+  var ru=await gcalApi(tok,'PATCH',o.gcal.id,gcalBody(want.at,want.sum,o.id));
+  if(ru.ok){o.gcal={id:o.gcal.id,at:want.at,sum:want.sum};return {ok:true,res:'upd',want:want};}
+  if(ru.status===404||ru.status===410){o.gcal=null;return gcalSyncOne(tok,o,isSub,true);} // evenimentul fusese șters din Calendar: îl recreez
+  return {ok:false,status:ru.status,msg:gcalErr(ru)};
+}
+function gcalDelQueue(){try{return JSON.parse(localStorage.getItem(GCW_DEL)||'[]');}catch(_){return [];}}
+function gcalQueueDel(id){if(!id)return;var q=gcalDelQueue();if(q.indexOf(id)<0){q.push(id);lsSet(GCW_DEL,JSON.stringify(q));}}
+function gcalPersist(o){o.modifiedTs=Date.now();lw(SK,S.items);lw(FK,S.freeTasks);lw(WFK,S.waitFreeTasks);lw('pb-local-dirty-ts',Date.now());}
+function gcalOwners(){
+  var out=[];
+  function addTask(t){
+    if(t.gcal)out.push({o:t,isSub:false,parent:t});
+    (t.subtasks||[]).forEach(function(s){if(s.gcal)out.push({o:s,isSub:true,parent:t});});
+  }
+  S.freeTasks.forEach(function(f){var id=f.id||'';if(id.indexOf('cal::')===0||id.indexOf('tc::')===0)return;addTask(f);});
+  S.waitFreeTasks.forEach(addTask);
+  S.items.forEach(function(p){if(p.type==='project')(p.tasks||[]).forEach(addTask);});
+  return out;
+}
+// la fiecare minut (cu token valid): șterge evenimentele din coadă și aduce evenimentele legate la starea actuală a textului
+async function gcalReconcile(){
+  if(_gcBusy)return;
+  var tok=gcwValid();if(!tok)return;
+  _gcBusy=true;
+  try{
+    var q=gcalDelQueue(),keep=[];
+    for(var i=0;i<q.length;i++){var rd=await gcalApi(tok,'DELETE',q[i]);if(!(rd.ok||rd.status===404||rd.status===410))keep.push(q[i]);}
+    if(q.length)lsSet(GCW_DEL,JSON.stringify(keep));
+    var owners=gcalOwners(),ch=0;
+    for(var k=0;k<owners.length;k++){
+      var x=owners[k],before=JSON.stringify(x.o.gcal||null);
+      var r2=await gcalSyncOne(tok,x.o,x.isSub);
+      if(r2.ok){if(JSON.stringify(x.o.gcal||null)!==before){gcalPersist(x.parent);ch++;}}
+      else{traceLog('X133 reconcile eroare: '+(r2.msg||r2.status));if(r2.status===401||r2.status===403)break;}
+    }
+    if(ch||q.length)traceLog('X133 reconcile: '+ch+' evenimente actualizate, '+q.length+' în coadă');
+  }catch(e){traceLog('X133 reconcile excepție: '+(e.message||e));}
+  finally{_gcBusy=false;}
+}
+function gcalPress(o,isSub,parent,fallbackUrl,after){
+  var want=gcalDesired(gcalOwnerText(o,isSub),o.gcal&&o.gcal.at);
+  if(!want){fbToast('📅 Nu am găsit dată sau oră în text','#1E2130','#F59E0B',3000);return;}
+  function fb(msg){
+    traceLog('X133 '+msg);
+    fbToast('📅 '+msg+(fallbackUrl?' — deschid Calendar clasic':''),'#1A0A0A','#F59E0B',4500);
+    if(fallbackUrl)try{window.open(fallbackUrl,'_blank');}catch(_){}
+  }
+  fbToast('📅 Trimit în Calendar…','#1E2130','#60A5FA',2000);
+  gcwToken(function(err,tok){
+    if(err){fb(err.message);return;}
+    gcalSyncOne(tok,o,isSub).then(function(r){
+      if(r.ok){
+        gcalPersist(parent);
+        fbToast(r.res==='new'?'📅✓ Eveniment creat: '+r.want.at.replace('T',' '):r.res==='upd'?'📅✓ Eveniment actualizat: '+r.want.at.replace('T',' '):r.res==='same'?'📅✓ Evenimentul e deja la zi':'📅 Eveniment șters din Calendar','#0F2A1A','#10B981',3500);
+        if(after)after();else render();
+      } else fb(r.msg||'Eroare Calendar');
+    }).catch(function(e){fb(e.message||String(e));});
+  });
+}
+// buton 📅 pe subtaskuri (arborele de subtaskuri și rândurile promovate): rezolvă /c și trimite evenimentul în Calendar
+function subCalBtn(st,parent,after){
+  var pp=parsePromo(st.text||''),txt=pp?pp.body:(st.text||'');
+  var d=findDateTok(txt,true);
+  if(!(txt.indexOf('/c')>=0||timeInText(txt)||d))return null;
+  var b=document.createElement('button');
+  b.textContent=st.gcal?'📅✓':'📅';b.title='Pune în Google Calendar';
+  b.style.cssText='background:#DBEAFE;color:#1D4ED8;border:1px solid #93C5FD;border-radius:6px;font-size:11px;cursor:pointer;touch-action:manipulation;padding:0 5px;height:21px;flex-shrink:0';
+  function go(e){
+    e.stopPropagation();e.preventDefault();
+    var t0=st.text||'',nt=addWeekday(resolveCalCmd(t0));
+    if(nt!==t0){st.text=nt;gcalPersist(parent);}
+    var pp2=parsePromo(nt),body=pp2?pp2.body:nt;
+    var want=gcalDesired(body,st.gcal&&st.gcal.at),url='';
+    if(want){var m=want.at.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);url=buildGCalUrl(gcalTitle(body),{day:+m[3],month:+m[2],timeStr:m[4]+':'+m[5],rep:null});}
+    gcalPress(st,true,parent,url,after);
+  }
+  b.addEventListener('click',go);b.addEventListener('touchend',go,{passive:false});
+  return b;
+}
+HELP_ADD_TXT+=`
+  Google Calendar (V189)
+    📅 pe un rând cu dată sau oră creează evenimentul direct în Calendar
+    (alertă la ora exactă); 📅✓ = evenimentul există. Schimbi ora →
+    evenimentul se actualizează; bifezi / ștergi taskul → evenimentul
+    se șterge. Prima dată apare fereastra Google de permisiune.
+  Oră mai mică decât cea de acum, fără dată (V189)
+    „Limita 8:15" scris după ora 8:15 → devine mâine (data se pune singură)`;
+HELP_SUB_TXT+=`
+  Calendar în subtaskuri (V189)
+    📅 pe subtask (și pe rândul promovat): rezolvă /c și creează evenimentul
+    Linkurile din notă se numără *1), *2) … (nu mai sunt steluțe repetate)`;
+HELP_NEXT_TXT+=`
+ALERTE (V189)
+  Rând cu oră în următoarele 2 zile = galben, sus (în așteptare);
+  după oră devine roșu. Se aplică și subtaskurilor promovate.
+  Data / ora dintr-un rând din Prioritare se reflectă în perechea din
+  Termene și invers.`;
+setTimeout(function(){
+  try{
+    if(gcwValid())gcalReconcile();
+    else{var nq=gcalDelQueue().length;if(nq)fbToast('📅 '+nq+' evenimente de șters din Calendar — apasă un 📅 ca să se curețe','#1E2130','#F59E0B',6000);}
+  }catch(_){}
+},5000);
+function render(){var _t0=performance.now();if(!S.selectMode)S.selFull=false;_termDirty=false;syncWaitCopies();syncTermCopies();scanPushCmd();promoSweep();var _t1=performance.now();
   const app=document.getElementById('app');app.innerHTML='';
   app.appendChild(
     S.view==='journal'?rJournal():
@@ -11009,7 +11334,7 @@ memRecord();
   function commitFab(){
     var name=inp.value.trim();
     if(!name){closeFab();return;}
-    name=addWeekday(name);
+    name=addWeekday(tomorrowIfPast(name,''));
     var ft={id:gid(),name:name,ts:Date.now(),modifiedTs:Date.now()};
     var noteVal=noteTa?noteTa.value.trim():''; // C1 (V158)
     var _fsubs=subsTa?parseFabSubs(subsTa.value):[];if(_fsubs.length)ft.subtasks=_fsubs;
