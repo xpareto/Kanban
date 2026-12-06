@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="theme-color" content="#1A1D2E"/>
-<title>Project Board V190</title>
+<title>Project Board V191</title>
 <meta property="og:title" content="Project Board"/>
 <meta property="og:description" content="Kanban board pentru managementul proiectelor"/>
 <meta property="og:image" content="https://xpareto.github.io/Kanban/icon-512.png"/>
@@ -2822,7 +2822,7 @@ function moveToWait(taskId, projectId){
     var task=proj.tasks.find(function(t){return t.id===taskId;});
     if(!task) return;
     je({kind:'task-move',taskName:task.name,fromCol:'next',toCol:'wait',projectId:projectId,ts:Date.now()});
-    task.status='wait';
+    task.status='wait';delete task.keepNext;
     task.modifiedTs=Date.now();
     S.nextOrder=S.nextOrder.filter(function(x){return!(x.type==='proj'&&x.projectId===projectId&&x.taskId===taskId);});
     S.waitOrder=[...S.waitOrder,{type:'proj',projectId:projectId,taskId:taskId}];
@@ -2836,7 +2836,7 @@ function moveToWait(taskId, projectId){
     markDeleted(taskId);
     S.freeTasks=S.freeTasks.filter(function(x){return x.id!==taskId;});
     S.nextOrder=S.nextOrder.filter(function(x){return!(x.type==='free'&&x.id===taskId);});
-    var wft=Object.assign({},ft,{modifiedTs:Date.now()});delete wft.zone;delete wft.zoneRank;delete wft.zoneMts;
+    var wft=Object.assign({},ft,{modifiedTs:Date.now()});delete wft.zone;delete wft.zoneRank;delete wft.zoneMts;delete wft.keepNext;
     S.waitFreeTasks=[...S.waitFreeTasks,wft];
     S.waitOrder=[...S.waitOrder,{type:'free',id:ft.id}];
     lw(FK,S.freeTasks);lw(NK,S.nextOrder);lw(WFK,S.waitFreeTasks);lw(WK,S.waitOrder);
@@ -2850,28 +2850,31 @@ function moveToNext(taskId, projectId){
     if(!proj) return;
     var task=proj.tasks.find(function(t){return t.id===taskId;});
     if(!task) return;
-    // Șterge /n din nume
     task.name=task.name.replace(/\/n(\s|$)/i,'$1').trim();
     task.status='next';
+    task.keepNext=1; // X152: tatăl adus cu /n rămâne în NEXT chiar dacă i se promovează subtaskuri
     task.modifiedTs=Date.now();
     S.waitOrder=S.waitOrder.filter(function(x){return!(x.type==='proj'&&x.projectId===projectId&&x.taskId===taskId);});
-    S.nextOrder=[{type:'proj',projectId:projectId,taskId:taskId},...S.nextOrder];
-    traceLog('W2 moveToNext: proj task '+taskId.slice(-6)+' -> capul NEXT');
-    lw(NK,S.nextOrder);lw(WK,S.waitOrder);
+    lw(WK,S.waitOrder);
+    traceLog('X152 moveToNext: proj task '+taskId.slice(-6)+' -> zona verde / termene (cu * dacă e nevoie)');
+    S.nextSplitView=false;S.nextTab='prioritare';
+    placeProjTaskInNext(projectId,taskId);
     save();render();
   } else {
     var wft=S.waitFreeTasks.find(function(x){return x.id===taskId;});
     if(!wft) return;
-    // Șterge /n din nume
     wft.name=wft.name.replace(/\/n(\s|$)/i,'$1').trim();
     wft.modifiedTs=Date.now();
     je({kind:'task-move',taskName:wft.name,fromCol:'wait',toCol:'next',ts:Date.now()});
     S.waitFreeTasks=S.waitFreeTasks.filter(function(x){return x.id!==taskId;});
     S.waitOrder=S.waitOrder.filter(function(x){return!(x.type==='free'&&x.id===taskId);});
-    var ft=Object.assign({},wft,{modifiedTs:Date.now()});delete ft.src;delete ft.synced;
+    var ft=Object.assign({},wft,{modifiedTs:Date.now()});delete ft.src;delete ft.synced;delete ft.zone;delete ft.zoneRank;delete ft.zoneMts;
+    ft.keepNext=1;
     S.freeTasks=[...S.freeTasks,ft];
-    S.nextOrder=[{type:'free',id:ft.id},...S.nextOrder];
-    traceLog('W2 moveToNext: free task '+taskId.slice(-6)+' -> capul NEXT');
+    S.nextOrder=insertNew(S.nextOrder,ft);
+    detectAndSaveZones();
+    traceLog('X152 moveToNext: free task '+taskId.slice(-6)+' -> zona '+ft.zone);
+    S.nextSplitView=false;S.nextTab=(ft.zone==='red')?'termene':'prioritare';
     lw(FK,S.freeTasks);lw(NK,S.nextOrder);lw(WFK,S.waitFreeTasks);lw(WK,S.waitOrder);
     save();render();
   }
@@ -4908,7 +4911,7 @@ function showNoteOverlay(taskTitle, currentNote, taskText, saveFn, draftText){
       // N1 (V159): separator de 10 liniuțe pe rând propriu, doar dacă nota avea deja conținut
       var _cur=ta.value.replace(/\s+$/,'');ta.value=_cur?(_clipTop?(txt+'\n----------\n'+_cur):(_cur+'\n----------\n'+txt)):txt;
       if(notePreviewWrap) buildNotePreview(ta.value);
-      ta.focus();var l=ta.value.length;ta.setSelectionRange(l,l);
+      richSync(true);ta.focus();var l=ta.value.length;ta.setSelectionRange(l,l);
     });
   }
   bClipAppend.addEventListener('click',doClipAppend);
@@ -4962,7 +4965,7 @@ function showNoteOverlay(taskTitle, currentNote, taskText, saveFn, draftText){
     });clipRow.appendChild(bBnB);
     bBnB.style.display=_dev?'':'none';
     var bDev=mkSm(_dev?'Prog ON':'Prog OFF','#34D399');bDev.title='Mod program: arată butoanele de dezvoltare';if(_dev)bDev.style.background='#065F46';
-    bDev.addEventListener('click',function(){var o=_own();if(!o)return;_dev=!_dev;o.dev=_dev;o.modifiedTs=Date.now();lw(SK,S.items);lw(FK,S.freeTasks);lw(WFK,S.waitFreeTasks);lw('pb-local-dirty-ts',Date.now());bDev.textContent=_dev?'Prog ON':'Prog OFF';bDev.style.background=_dev?'#065F46':'none';bBnB.style.display=_dev?'':'none';});
+    bDev.addEventListener('click',function(){var o=_own();if(!o)return;_dev=!_dev;o.dev=_dev;o.modifiedTs=Date.now();lw(SK,S.items);lw(FK,S.freeTasks);lw(WFK,S.waitFreeTasks);lw('pb-local-dirty-ts',Date.now());bDev.textContent=_dev?'Prog ON':'Prog OFF';bDev.style.background=_dev?'#065F46':'none';bBnB.style.display=_dev?'':'none';richApply();});
     clipRow.appendChild(bDev);
     var bCntN=mkSm('C','#FCD34D');var updCntN=function(){var o=_own();if(!o)return;var c=subCounters(o);bCntN.textContent='C1 '+c.c1+'·C2 '+c.c2;bCntN.style.display=_dev?'':'none';};
     bCntN.title='Contori: generate din notă / trimise în clipboard';bCntN.addEventListener('click',function(){var o=_own();if(o)showCountersDialog(o);});bDev.addEventListener('click',function(){updCntN();});clipRow.appendChild(bCntN);updCntN();
@@ -4984,8 +4987,9 @@ function showNoteOverlay(taskTitle, currentNote, taskText, saveFn, draftText){
   bCancel.textContent='✕';bCancel.title='Închide';
   bCancel.style.cssText='background:#374151;color:#E2E8F0;border:none;border-radius:7px;font-weight:700;cursor:pointer;touch-action:manipulation';
 
-  function doSave(){saveFn(ta.value,false);currentNote=ta.value;fbToast('✓ Notă salvată','#0F2A1A','#10B981',1200);}
+  function doSave(){if(richOn)richPush();saveFn(ta.value,false);currentNote=ta.value;fbToast('✓ Notă salvată','#0F2A1A','#10B981',1200);}
   function doCancel(){
+    if(richOn)richPush();
     if(ta.value===(currentNote||'')){closeNote();return;}
     askUnsaved(function(ch){
       if(ch==='save'){saveFn(ta.value,false);currentNote=ta.value;closeNote();}
@@ -5010,14 +5014,129 @@ function showNoteOverlay(taskTitle, currentNote, taskText, saveFn, draftText){
   Array.prototype.forEach.call(clipRow.children,function(b){b.style.padding='6px 6px';b.style.fontSize='10px';b.style.flexShrink='0';b.style.whiteSpace='nowrap';b.style.alignSelf='center';});
   clipRow.style.cssText='display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;align-items:center;flex-shrink:0';
   var bar=clipRow;
+  // V191: editor cu formatare (doar Prog OFF și doar pentru notele taskurilor). Se salvează text simplu: *bold* _italic_ [ ] / [x]
+  var richAllowed=!!_own,richOn=false,richWrap=null,rich=null;
+  function rEsc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+  function rFmt(seg){
+    var h=rEsc(seg);
+    h=h.replace(/(^|[\s(\[{,;:!?"'>])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?=$|[\s)\]},;:.!?"'<])/g,function(a,p,c){return p+'<b>'+c+'</b>';});
+    h=h.replace(/(^|[\s(\[{,;:!?"'>])_(?=[^\s_])([^_\n]*?[^\s_])_(?=$|[\s)\]},;:.!?"'<])/g,function(a,p,c){return p+'<i>'+c+'</i>';});
+    return h;
+  }
+  function rInline(s){
+    var out='',last=0,re=/https?:\/\/[^\s]+/g,m;
+    while((m=re.exec(s))){out+=rFmt(s.slice(last,m.index))+rEsc(m[0]);last=m.index+m[0].length;}
+    return out+rFmt(s.slice(last));
+  }
+  function t2h(text){
+    return String(text||'').split('\n').map(function(line){
+      var cb=line.match(/^\[( |x)\] /),h;
+      if(cb)h='<span class="cbx" data-c="'+(cb[1]===' '?0:1)+'" contenteditable="false" style="display:inline-block;min-width:22px;font-size:17px;line-height:1;cursor:pointer;user-select:none;-webkit-user-select:none;color:'+(cb[1]===' '?'#F59E0B':'#10B981')+'">'+(cb[1]===' '?'☐':'☑')+'</span>'+rInline(line.slice(4));
+      else h=rInline(line);
+      return '<div>'+(h===''?'<br>':h)+'</div>';
+    }).join('');
+  }
+  function r2t(root){
+    var lines=[],cur='',BL={DIV:1,P:1,LI:1,H1:1,H2:1,H3:1,UL:1,OL:1};
+    function flush(){lines.push(cur);cur='';}
+    function wrapF(inner,b,i){
+      if(inner.indexOf('\n')>=0)return inner;
+      var m=inner.match(/^(\s*)([\s\S]*?)(\s*)$/);if(!m[2])return inner;
+      var core=m[2];
+      if(i&&core.indexOf('_')<0)core='_'+core+'_';
+      if(b&&core.indexOf('*')<0)core='*'+core+'*';
+      return m[1]+core+m[3];
+    }
+    function kids(n){for(var c=n.firstChild;c;c=c.nextSibling)walk(c);}
+    function walk(n){
+      if(n.nodeType===3){cur+=n.nodeValue.replace(/\u00a0/g,' ');return;}
+      if(n.nodeType!==1)return;
+      var tg=n.nodeName;
+      if(tg==='BR'){if(n.nextSibling)flush();return;}
+      if(n.classList&&n.classList.contains('cbx')){cur+=(n.getAttribute('data-c')==='1'?'[x] ':'[ ] ');return;}
+      var st=n.style||{};
+      var isB=tg==='B'||tg==='STRONG'||st.fontWeight==='bold'||/^[5-9]00$/.test(st.fontWeight||'');
+      var isI=tg==='I'||tg==='EM'||st.fontStyle==='italic';
+      if(isB||isI){var saved=cur;cur='';kids(n);var inner=cur;cur=saved;cur+=wrapF(inner,isB,isI);return;}
+      if(BL[tg]){if(cur!=='')flush();var start=lines.length;kids(n);if(cur!==''||lines.length===start)flush();return;}
+      kids(n);
+    }
+    kids(root);
+    if(cur!=='')flush();
+    return lines.join('\n');
+  }
+  function richPush(){if(!rich)return;var t=r2t(rich);if(t!==ta.value){ta.value=t;try{ta.dispatchEvent(new Event('input'));}catch(_){}}}
+  function richFocus(){
+    if(!richOn||!rich)return;
+    rich.focus();
+    try{var s=window.getSelection(),r=document.createRange(),tg=_clipTop?rich.firstElementChild:rich.lastElementChild;r.selectNodeContents(tg||rich);r.collapse(!!_clipTop);s.removeAllRanges();s.addRange(r);}catch(_){}
+    rich.scrollTop=_clipTop?0:rich.scrollHeight;
+  }
+  function richSync(fe){if(!richOn||!rich)return;rich.innerHTML=t2h(ta.value);if(fe)richFocus();}
+  function richApply(){
+    if(!richAllowed||!rich)return;
+    var want=!_dev;
+    if(want&&!richOn){richOn=true;ta.style.display='none';richWrap.style.display='flex';rich.innerHTML=t2h(ta.value);}
+    else if(!want&&richOn){richPush();richOn=false;richWrap.style.display='none';ta.style.display='';}
+  }
+  function richBuild(){
+    try{document.execCommand('defaultParagraphSeparator',false,'div');}catch(_){}
+    richWrap=document.createElement('div');
+    richWrap.style.cssText='display:none;flex:1 1 auto;flex-direction:column;min-height:120px;gap:6px;min-width:0';
+    var tb=document.createElement('div');tb.style.cssText='display:flex;gap:6px;flex-shrink:0;align-items:center';
+    function act(b,fn){var h=function(e){e.preventDefault();e.stopPropagation();fn();};b.addEventListener('touchstart',h,{passive:false});b.addEventListener('mousedown',h);}
+    function mkb(lbl,ttl,sty,fn){var b=document.createElement('button');b.textContent=lbl;b.title=ttl;b.tabIndex=-1;b.style.cssText='background:#2D3048;color:#E2E8F0;border:1px solid #4B5563;border-radius:7px;min-width:36px;height:30px;font-size:14px;cursor:pointer;touch-action:manipulation;'+sty;act(b,fn);tb.appendChild(b);return b;}
+    function ensureFocus(){if(document.activeElement!==rich)rich.focus();}
+    mkb('B','Bold','font-weight:900',function(){ensureFocus();document.execCommand('bold',false,null);richPush();});
+    mkb('I','Italic','font-style:italic;font-weight:700',function(){ensureFocus();document.execCommand('italic',false,null);richPush();});
+    mkb('☐','Checkbox pe linia curentă','',function(){
+      ensureFocus();
+      var sel=window.getSelection(),n=sel&&sel.anchorNode;
+      while(n&&n.parentNode!==rich)n=n.parentNode;
+      if(n&&n.nodeName==='DIV'){
+        var f=n.firstChild;
+        if(f&&f.classList&&f.classList.contains('cbx')){n.removeChild(f);}
+        else{
+          var sp=document.createElement('span');sp.className='cbx';sp.setAttribute('data-c','0');sp.contentEditable='false';sp.textContent='☐';
+          sp.style.cssText='display:inline-block;min-width:22px;font-size:17px;line-height:1;cursor:pointer;user-select:none;-webkit-user-select:none;color:#F59E0B';
+          n.insertBefore(sp,n.firstChild);
+          try{var r=document.createRange();r.setStartAfter(sp);r.collapse(true);sel.removeAllRanges();sel.addRange(r);}catch(_){}
+        }
+      } else document.execCommand('insertText',false,'[ ] ');
+      richPush();
+    });
+    var hint=document.createElement('span');hint.textContent='*bold* _italic_ [ ]';hint.style.cssText='font-size:10px;color:#6B7280;margin-left:auto';tb.appendChild(hint);
+    rich=document.createElement('div');rich.contentEditable='true';
+    rich.style.cssText='flex:1 1 auto;min-height:120px;overflow-y:auto;background:#0F1117;color:#E2E8F0;border:1px solid #374151;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.6;outline:none;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text';
+    rich.addEventListener('input',function(){
+      if(!rich.firstChild||(rich.childNodes.length===1&&rich.firstChild.nodeName==='BR'))rich.innerHTML='<div><br></div>';
+      richPush();
+    });
+    rich.addEventListener('blur',richPush);
+    rich.addEventListener('paste',function(e){
+      e.preventDefault();
+      var tx=(e.clipboardData||window.clipboardData).getData('text/plain')||'';
+      document.execCommand('insertText',false,tx);
+    });
+    rich.addEventListener('click',function(e){
+      var c=e.target&&e.target.closest?e.target.closest('.cbx'):null;
+      if(!c)return;
+      e.preventDefault();
+      var on=c.getAttribute('data-c')==='1';
+      c.setAttribute('data-c',on?'0':'1');c.textContent=on?'☐':'☑';c.style.color=on?'#F59E0B':'#10B981';
+      richPush();
+    });
+    richWrap.appendChild(tb);richWrap.appendChild(rich);
+  }
   if(notePreviewWrap)card.appendChild(notePreviewWrap);card.appendChild(ta);
+  if(richAllowed){richBuild();card.insertBefore(richWrap,ta);richApply();}
   placeBar();
   card.style.cssText+=';height:100dvh;max-height:100dvh;max-width:100%;border-radius:0;padding:10px 10px 12px';
   ta.style.flex='1 1 auto';ta.style.minHeight='120px';ov.style.alignItems='flex-start';
   if(window.visualViewport){var vv=window.visualViewport;var fitVV=function(){if(!document.body.contains(ov)){vv.removeEventListener('resize',fitVV);return;}card.style.height=vv.height+'px';};vv.addEventListener('resize',fitVV);fitVV();}
   ov.appendChild(card);
   document.body.appendChild(ov);
-  setTimeout(function(){ta.focus();if(_clipTop){ta.setSelectionRange(0,0);ta.scrollTop=0;}else{var l=ta.value.length;ta.setSelectionRange(l,l);ta.scrollTop=ta.scrollHeight;}},80);
+  setTimeout(function(){if(richOn){richFocus();return;}ta.focus();if(_clipTop){ta.setSelectionRange(0,0);ta.scrollTop=0;}else{var l=ta.value.length;ta.setSelectionRange(l,l);ta.scrollTop=ta.scrollHeight;}},80);
 }
 
 function rJournal(){
@@ -8359,9 +8478,9 @@ function buildNeterminateOld(o){
     if(c==='!')A=A.concat(item(x,d));
     else{B=B.concat(item(x,d));marks.push(x);}
   });
-  var lines=['Neterminate — '+(o.name||'').split('\n')[0]+' ('+VERSION+'):'];
+  var lines=[];
   if(A.length){lines.push('A. Îmi par nerezolvate');A.forEach(function(l){lines.push(l);});}
-  if(B.length){lines.push('B. Noi');B.forEach(function(l){lines.push(l);});}
+  if(B.length){if(A.length)lines.push('B. Noi');B.forEach(function(l){lines.push(l);});}
   return {text:lines.join('\n'),marks:marks,count:n,skipDone:skipDone};
 }
 // după copiere: doar rândurile Noi (B) primesc „? " (cele cu ! se schimbă doar manual; cele promovate N… nu se ating)
@@ -8459,6 +8578,7 @@ function promoAfterChange(o){
   o.modifiedTs=now;
   lw(SK,S.items);lw(FK,S.freeTasks);lw(WFK,S.waitFreeTasks);lw('pb-local-dirty-ts',now);
   if((o.id||'').indexOf('cal::')===0||/^\*[123]/.test(o.name||''))return;
+  if(o.keepNext){traceLog('X152 tatăl cu keepNext rămâne în NEXT: '+String(o.name||'').slice(0,20));return;}
   var moved=false;
   if(S.freeTasks.some(function(x){return x.id===o.id;})){moveToWait(o.id,null);moved=true;}
   else{
@@ -8773,6 +8893,7 @@ function fmtTaskText(o,name){
 function ownerFromSelKey(k){
   if(k.indexOf('f::')===0){var f=S.freeTasks.find(function(x){return x.id===k.slice(3);});return f?{o:f,kind:'free'}:null;}
   if(k.indexOf('p::')===0){var pr=k.split('::'),P=S.items.find(function(x){return x.id===pr[1];}),t=P&&P.tasks.find(function(x){return x.id===pr[2];});return t?{o:t,kind:'proj',P:P}:null;}
+  if(k.indexOf('w::')===0){var wf0=S.waitFreeTasks.find(function(x){return x.id===k.slice(3);});return wf0?{o:wf0,kind:'wfree'}:null;}
   if(k.indexOf('v::')===0){var fs=findSub(k.slice(3));return fs?{o:fs.o,kind:'sub',st:fs.st}:null;}
   return null;
 }
@@ -8909,14 +9030,23 @@ function dupToastAfterMerge(){
 function openSubtaskMoveMenu(){
   var keys=Object.keys(S.selectedNext).sort(function(a,b){return S.selectedNext[a]-S.selectedNext[b];});
   if(keys.length<2){fbToast('Selectează cel puțin 2 (primul = ținta)','#1E2130','#F87171',3000);return;}
-  if(keys[0].indexOf('v::')===0){openPromoMoveMenu(keys);return;}
+  var origKeys=keys.slice(),promoAnch=null;
+  if(keys[0].indexOf('v::')===0){ // X151: ancoră = subtask promovat → variantele clasice se aplică taskului ei tată
+    var A0=findSub(keys[0].slice(3));var pk0=A0?ownerKeyOf(A0.o):null;
+    if(!pk0){fbToast('Nu găsesc taskul tată al ancorei','#1E2130','#F87171',3500);return;}
+    promoAnch=A0;keys=[pk0].concat(keys.slice(1));
+  }
   var T=ownerFromSelKey(keys[0]);
   if(!T||T.kind==='sub'||(T.o.id||'').indexOf('cal::')===0){fbToast('Primul selectat trebuie să fie un task','#1E2130','#F87171',3500);return;}
   var tname=(T.o.name||'').split('\n')[0].replace(/^\*/,'').slice(0,50);
   var openSubs=(T.o.subtasks||[]).filter(function(s){return !s.done;});
   var m=mkModal('⊟ → Subtask · țintă: „'+tname+'"','#7C3AED',10003);
   mmText(m.card,(keys.length-1)+' taskuri selectate se mută. Alege cum:','#9CA3AF');
-  mmBtn(m.card,'1 · Ca subtaskuri în „'+tname+'" (ca până acum)','#7C3AED','#fff',function(){m.close();moveSelectedAsSubtasks();});
+  if(promoAnch){
+    mmText(m.card,'Ancora e un subtask promovat: variantele 1–3 folosesc taskul ei tată („'+tname+'”).','#6EE7B7');
+    if(origKeys.slice(1).every(function(k){return k.indexOf('v::')===0;}))mmBtn(m.card,'0 · Subtaskuri promovate: devin frați ai ancorei (în taskul ei tată)','#10B981','#04120A',function(){m.close();movePromotedAsSiblings(origKeys);});
+  }
+  mmBtn(m.card,'1 · Ca subtaskuri în „'+tname+'" (ca până acum)','#7C3AED','#fff',function(){m.close();moveSelectedAsSubtasks(keys);});
   mmBtn(m.card,'2 · Subtask nou, cu cele selectate ca rânduri în notă','#2D3048','#C4B5FD',function(){
     m.close();
     promptSimple('⊞ Titlul subtaskului nou','Cele selectate vor fi rânduri în nota lui. Doar taskuri fără subtaskuri.','',function(title){moveSelectedIntoNote(keys,T,null,title);});
@@ -8934,7 +9064,7 @@ function openSubtaskMoveMenu(){
     });
     mmBtn(pm.card,'✕ Renunț','#374151','#E2E8F0',pm.close);
   });
-  mmBtn(m.card,'4 · Task nou ca părinte: toate cele selectate (și „'+tname+'") devin subtaskurile lui; se rupe legătura cu proiectele','#2D3048','#86EFAC',function(){
+  if(!promoAnch)mmBtn(m.card,'4 · Task nou ca părinte: toate cele selectate (și „'+tname+'") devin subtaskurile lui; se rupe legătura cu proiectele','#2D3048','#86EFAC',function(){
     m.close();
     promptSimple('⊞ Numele taskului nou','Toate cele '+keys.length+' selectate devin subtaskuri în el, cu notele lor. Sursele se șterg (↩ Refă în Jurnal).','',function(title){moveSelectedIntoNewTask(keys,title);});
   });
@@ -9461,13 +9591,14 @@ function restoreClean(e){
   o.modifiedTs=Date.now();lw(SK,S.items);lw(FK,S.freeTasks);lw(WFK,S.waitFreeTasks);lw('pb-local-dirty-ts',Date.now());
   fbToast('↩ '+n+' subtaskuri refăcute','#0F2A1A','#10B981',2500);render();
 }
-function moveSelectedAsSubtasks(){
-  var keys=Object.keys(S.selectedNext).sort(function(a,b){return S.selectedNext[a]-S.selectedNext[b];});
+function moveSelectedAsSubtasks(kOv){
+  var keys=kOv?kOv.slice():Object.keys(S.selectedNext).sort(function(a,b){return S.selectedNext[a]-S.selectedNext[b];});
   if(keys.length<2){fbToast('Selectează cel puțin 2 (primul = ținta)','#1E2130','#F87171',3000);return;}
   function own(k){
     if(k.indexOf('f::')===0){var f=S.freeTasks.find(function(x){return x.id===k.slice(3);});return f?{o:f,kind:'free'}:null;}
     if(k.indexOf('p::')===0){var pr=k.split('::'),P=S.items.find(function(x){return x.id===pr[1];}),t=P&&P.tasks.find(function(x){return x.id===pr[2];});return t?{o:t,kind:'proj',P:P}:null;}
-    if(k.indexOf('v::')===0){var fs=findSub(k.slice(3));return fs?{o:fs.o,kind:'sub',st:fs.st}:null;}
+    if(k.indexOf('w::')===0){var wf0=S.waitFreeTasks.find(function(x){return x.id===k.slice(3);});return wf0?{o:wf0,kind:'wfree'}:null;}
+  if(k.indexOf('v::')===0){var fs=findSub(k.slice(3));return fs?{o:fs.o,kind:'sub',st:fs.st}:null;}
     return null;
   }
   var T=own(keys[0]);
@@ -11581,6 +11712,30 @@ HELP_SUB_TXT+=`
     Tragere peste alt rând promovat din Prioritare: ordine liberă (⠿)
     Selecție ⊟ → Subtask cu ancoră promovată: celelalte subtaskuri
     promovate devin frații ei, în taskul ancorei`;
+
+// ══ V191 ══
+function ownerKeyOf(o){
+  if(!o)return null;
+  if(S.freeTasks.some(function(x){return x.id===o.id;}))return 'f::'+o.id;
+  if(S.waitFreeTasks.some(function(x){return x.id===o.id;}))return 'w::'+o.id;
+  var k=null;
+  S.items.forEach(function(p){if(p.type==='project')(p.tasks||[]).forEach(function(t){if(t.id===o.id)k='p::'+p.id+'::'+t.id;});});
+  return k;
+}
+HELP_NOTE_TXT+=`
+
+FORMATARE ÎN NOTĂ (V191, doar cu Prog OFF)
+  Bară: B (bold) · I (italic) · ☐ (checkbox pe linia curentă)
+  În text se salvează simplu: *bold*  _italic_  [ ] / [x]
+  Tap pe ☐ îl bifează. Cu Prog ON vezi textul brut, cu marcajele.
+  Se formatează doar dacă marcajul se deschide și se închide pe aceeași
+  linie, fără spațiu lângă el; linkurile și snake_case rămân neatinse.`;
+HELP_NEXT_TXT+=`
+/n DIN WAIT (V191)
+  Scris într-un rând din Wait: trece în zona verde (Prioritare), sau în
+  Termene dacă are dată; la task de proiect primește * dacă e nevoie.
+  Taskul rămâne apoi în Prioritare chiar dacă îi promovezi subtaskuri
+  (marcaj keepNext); /w îl trimite din nou în Wait.`;
 
 function render(){var _t0=performance.now();if(!S.selectMode)S.selFull=false;_termDirty=false;syncWaitCopies();syncTermCopies();scanPushCmd();promoSweep();var _t1=performance.now();
   const app=document.getElementById('app');app.innerHTML='';
