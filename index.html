@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="theme-color" content="#1A1D2E"/>
-<title>Project Board V192</title>
+<title>Project Board V193</title>
 <meta property="og:title" content="Project Board"/>
 <meta property="og:description" content="Kanban board pentru managementul proiectelor"/>
 <meta property="og:image" content="https://xpareto.github.io/Kanban/icon-512.png"/>
@@ -144,6 +144,7 @@ input{font-family:inherit;outline:none}
 .sbg{font-size:9px;font-weight:700;border-radius:3px;padding:1px 5px;flex-shrink:0}
 #top-btn{position:fixed;bottom:22px;right:16px;z-index:500;background:#1A1D2E;color:#F59E0B;border:2px solid #F59E0B;border-radius:50%;width:46px;height:46px;font-size:20px;font-weight:700;cursor:pointer;touch-action:manipulation;box-shadow:0 4px 14px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;line-height:1}
 #fab-add{position:fixed;bottom:22px;right:68px;z-index:500;background:#1A1D2E;color:#10B981;border:2px solid #10B981;border-radius:50%;width:46px;height:46px;font-size:24px;font-weight:700;cursor:pointer;touch-action:manipulation;box-shadow:0 4px 14px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;line-height:1}
+#fab-mic{position:fixed;bottom:22px;right:120px;z-index:500;background:#1A1D2E;color:#F59E0B;border:2px solid #F59E0B;border-radius:50%;width:46px;height:46px;font-size:20px;cursor:pointer;touch-action:manipulation;box-shadow:0 4px 14px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;line-height:1}
 #fab-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:600;align-items:flex-end;justify-content:center;padding-bottom:80px}
 #fab-dialog{background:#1E2130;border:1px solid #374151;border-radius:14px;padding:16px;width:min(92vw,380px);display:flex;flex-direction:column;gap:10px}
 #fab-inp{background:#111827;color:#F1F5F9;border:1px solid #4B5563;border-radius:8px;padding:9px 12px;font-size:14px;outline:none;width:100%;box-sizing:border-box}
@@ -165,6 +166,7 @@ input{font-family:inherit;outline:none}
 <div id="app"></div>
 <button id="top-btn" onclick="goTopGreen()">↑</button>
 <button id="fab-add" title="Adaugă task rapid la începutul Next">+</button>
+<button id="fab-mic" title="Dictare: vorbești, textul ajunge într-un task nou">🎤</button>
 <div id="fab-overlay">
   <div id="fab-dialog">
     <div style="display:flex;align-items:center;justify-content:space-between"><div style="font-size:12px;font-weight:700;color:#10B981;letter-spacing:.05em">+ TASK RAPID ÎN NEXT</div><button id="fab-help" type="button" title="Comenzi pentru adăugare task" style="background:none;border:1px solid #60A5FA;color:#93C5FD;border-radius:7px;padding:3px 10px;font-size:13px;font-weight:800;cursor:pointer;touch-action:manipulation">?</button></div>
@@ -11793,6 +11795,10 @@ HELP_ADD_TXT+=`
   V192: după orice creare / modificare / ștergere de eveniment apare un
     mesaj „📅✓ Calendar: …”; dacă nu s-a putut, „📅 Doar în Kanban: …”`;
 
+HELP_ADD_TXT+=`
+  V193: 🎤 lângă + (stânga lui): dictezi, se oprește singur la pauză (sau cu ⏹),
+    textul apare în dialogul „+ task” ca să-l verifici; apoi ✓. Limba: ro-RO,
+    cere internet și permisiunea de microfon; altfel folosește microfonul tastaturii.`;
 function render(){var _t0=performance.now();if(!S.selectMode)S.selFull=false;_termDirty=false;syncWaitCopies();syncTermCopies();scanPushCmd();promoSweep();var _t1=performance.now();
   const app=document.getElementById('app');app.innerHTML='';
   app.appendChild(
@@ -11869,6 +11875,51 @@ memRecord();
 
   fabBtn.addEventListener('click',openFab);
   fabBtn.addEventListener('touchend',function(e){e.preventDefault();openFab();},{passive:false});
+  // X158 (V193): dictare — buton 🎤 lângă +; Web Speech API (ro-RO); textul ajunge în dialogul „+ task", ca să-l verifici înainte de ✓
+  var micBtn=document.getElementById('fab-mic'),_rec=null,_micOn=false,_micT=null;
+  function micReset(){_micOn=false;clearTimeout(_micT);if(micBtn){micBtn.textContent='🎤';micBtn.style.background='#1A1D2E';micBtn.style.borderColor='#F59E0B';}}
+  function openFabWith(text){
+    overlay.style.display='flex';
+    inp.value=text;
+    if(noteTa)noteTa.value='';if(subsTa)subsTa.value='';
+    setTimeout(function(){inp.focus();var l=inp.value.length;try{inp.setSelectionRange(l,l);}catch(_){}},80);
+  }
+  function micStart(){
+    var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){fbToast('🎤 Recunoașterea vocală nu există aici; folosește microfonul tastaturii','#1A0A0A','#F59E0B',4500);return;}
+    if(_micOn){try{if(_rec)_rec.stop();}catch(_){}return;}
+    var rec=new SR(),finalT='',interim='',err='';
+    rec.lang='ro-RO';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+    rec.onstart=function(){
+      _micOn=true;micBtn.textContent='⏹';micBtn.style.background='#7F1D1D';micBtn.style.borderColor='#EF4444';
+      fbToast('🎤 Vorbește… (⏹ oprește)','#1E2130','#EF4444',3000);
+      _micT=setTimeout(function(){try{rec.stop();}catch(_){}},20000);
+    };
+    rec.onresult=function(e){
+      interim='';
+      for(var i=e.resultIndex;i<e.results.length;i++){var r=e.results[i];if(r.isFinal)finalT+=r[0].transcript;else interim+=r[0].transcript;}
+    };
+    rec.onerror=function(e){
+      err=e&&e.error||'necunoscută';
+      traceLog('X158 eroare: '+err);
+      var M={'not-allowed':'Microfon refuzat — permite microfonul pentru acest site','service-not-allowed':'Serviciul de recunoaștere nu e permis aici; folosește microfonul tastaturii','no-speech':'Nu am auzit nimic','network':'Fără internet (transcrierea cere conexiune)','audio-capture':'Nu găsesc microfonul'};
+      fbToast('🎤 '+(M[err]||('Eroare: '+err)),'#1A0A0A','#F59E0B',4500);
+    };
+    rec.onend=function(){
+      micReset();
+      var t=(finalT||interim).replace(/\s+/g,' ').trim();
+      if(!t){if(!err)fbToast('🎤 Nu am auzit nimic','#1E2130','#9CA3AF',2500);return;}
+      t=t.charAt(0).toUpperCase()+t.slice(1);
+      traceLog('X158 dictat: '+t.length+' caractere');
+      openFabWith(t);
+    };
+    _rec=rec;
+    try{rec.start();}catch(ex){micReset();fbToast('🎤 Nu pot porni: '+(ex.message||ex),'#1A0A0A','#F59E0B',4000);}
+  }
+  if(micBtn){
+    micBtn.addEventListener('click',micStart);
+    micBtn.addEventListener('touchend',function(e){e.preventDefault();micStart();},{passive:false});
+  }
   okBtn.addEventListener('click',commitFab);
   okBtn.addEventListener('touchend',function(e){e.preventDefault();commitFab();},{passive:false});
   cancelBtn.addEventListener('click',closeFab);
