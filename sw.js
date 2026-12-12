@@ -1,4 +1,4 @@
-var CACHE = 'projectboard-v194'
+var CACHE = 'projectboard-v195'
 
 var FILES = [
   '/index.html',

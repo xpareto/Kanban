@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="theme-color" content="#1A1D2E"/>
-<title>Project Board V194</title>
+<title>Project Board V195</title>
 <meta property="og:title" content="Project Board"/>
 <meta property="og:description" content="Kanban board pentru managementul proiectelor"/>
 <meta property="og:image" content="https://xpareto.github.io/Kanban/icon-512.png"/>
@@ -4226,7 +4226,7 @@ function promptRenameTask(oldName,cb){
 // marchează dirty după fiecare acțiune (checkbox, editare, indent/outdent, mutare, ștergere).
 var _subOG=null;var _subAskCopy=false;
 function showSubtasksOverlay(ownerLabel, subtasksArr, persistFn){
-  var _askCopy=_subAskCopy;_subAskCopy=false;var _maxD=_subMaxD;_subMaxD=8;var _og=_subOG;_subOG=null;var _p0=persistFn;persistFn=function(){var _m=execSubCmds(subtasksArr);if(_m)fbToast(_m,'#1E2130','#F59E0B',3500);_p0();};
+  var _askCopy=_subAskCopy;_subAskCopy=false;var _newFocus=null,_newStart=false;var _maxD=_subMaxD;_subMaxD=8;var _og=_subOG;_subOG=null;var _p0=persistFn;persistFn=function(){var _m=execSubCmds(subtasksArr);if(_m)fbToast(_m,'#1E2130','#F59E0B',3500);_p0();};
   var ov=document.createElement('div');
   ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:9999;display:flex;align-items:flex-end;justify-content:center;padding:0';
   var card=document.createElement('div');
@@ -4323,10 +4323,30 @@ function showSubtasksOverlay(ownerLabel, subtasksArr, persistFn){
         var inp=document.createElement('input');
         inp.value=st.text;
         inp.style.cssText='flex:1;font-size:12px;background:#0F1117;color:#E2E8F0;border:1px solid #8B5CF6;border-radius:5px;padding:3px 6px;outline:none;min-width:0';
-        txt.replaceWith(inp);inp.focus();var l=inp.value.length;inp.setSelectionRange(l,l);
+        txt.replaceWith(inp);inp.focus();var l=inp.value.length;if(_newStart){_newStart=false;inp.setSelectionRange(0,0);}else inp.setSelectionRange(l,l);
         var _done=false;
-        function commit(){if(_done)return;_done=true;var v=inp.value.trim();var _ot=st.text;if(v)st.text=resolveRelAlarm(v);try{if(v&&st.text!==_ot)gcalEdited(st,true,ownerNow()||{},_ot);}catch(_){}persistFn();renderList();}
-        inp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();commit();}if(e.key==='Escape'){_done=true;renderList();}});
+        function commit(){if(_done)return;_done=true;var v=inp.value.trim();var _ot=st.text;
+          var _cm=v.match(/(^|\s)(\/fi|\/s|\\s|\\fi|\/fr|\/b|\\fr|\\b)$/i),_nn=null;
+          if(_cm){
+            var _isCh=/^[\/\\](fi|s)$/i.test(_cm[2]),_d0=st.depth||0;
+            if(_isCh&&_d0>=_maxD){fbToast('⚠ Limita de nivele (8): nu pot crea fiu aici','#1E2130','#F59E0B',3000);_cm=null;}
+            else{
+              v=v.slice(0,_cm.index).trim();
+              var _ix0=subtasksArr.indexOf(st);
+              if(_d0===0&&_ix0>=0){subFreezeOrder(subtasksArr);_ix0=subtasksArr.indexOf(st);}
+              _nn={id:gid(),text:'',done:false,depth:_isCh?_d0+1:_d0,ts:Date.now()};
+              if(_nn.depth===0)_nn.mo=1;
+              if(_isCh)st.col=false;
+              if(_ix0>=0)subtasksArr.splice(_subBlk(subtasksArr,_ix0),0,_nn);else subtasksArr.push(_nn);
+              traceLog('X166 '+(_isCh?'fiu':'frate')+' creat sub „'+String(v||st.text||'').slice(0,20)+'"');
+            }
+          }
+          if(v)st.text=resolveRelAlarm(v);
+          else if(!_cm&&!st.text){var _rx=subtasksArr.indexOf(st);if(_rx>=0)subtasksArr.splice(_rx,1);}
+          try{if(v&&st.text!==_ot)gcalEdited(st,true,ownerNow()||{},_ot);}catch(_){}
+          if(_nn){_newFocus=_nn.id;_newStart=true;}
+          persistFn();renderList();}
+        inp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();commit();}if(e.key==='Escape'){_done=true;if(!st.text){var _ex=subtasksArr.indexOf(st);if(_ex>=0){subtasksArr.splice(_ex,1);persistFn();}}renderList();}});
         inp.addEventListener('blur',commit);
       }
       txt.addEventListener('click',doEditText);
@@ -4369,6 +4389,7 @@ function showSubtasksOverlay(ownerLabel, subtasksArr, persistFn){
       var colB=document.createElement('span');colB.style.cssText='width:18px;flex-shrink:0;text-align:center;font-size:13px;color:#A78BFA;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;line-height:1.5';
       if(_hasK){colB.textContent=st.col?'▸':'▾';colB.title=st.col?'Arată copiii':'Ascunde copiii';var togCol=function(e){e.stopPropagation();e.preventDefault();st.col=!st.col;persistFn();renderList();};colB.addEventListener('click',togCol);colB.addEventListener('touchend',togCol,{passive:false});}
       row.appendChild(colB);row.appendChild(hdl);row.appendChild(cb);row.appendChild(txt);row.appendChild(btnsWrap);
+      if(_newFocus&&st.id===_newFocus){_newFocus=null;setTimeout(function(){try{txt.click();}catch(_){}},60);}
       listWrap.appendChild(row);
     });
   }
@@ -4408,6 +4429,9 @@ function showSubtasksOverlay(ownerLabel, subtasksArr, persistFn){
   var bCln=hb('🧹','#F87171',function(){
     var o=ownerNow();if(!o)return;var arr=subtasksArr;
     var del=arr.map(function(x,i){if(!x.done||/^[*?]/.test((x.text||'').trim()))return false;for(var j=i+1;j<arr.length&&(arr[j].depth||0)>(x.depth||0);j++){if(!arr[j].done)return false;}return true;});
+    arr.forEach(function(x,i){if(!x.xn||/^\*/.test((x.text||'').trim()))return;del[i]=true;for(var j=i+1;j<arr.length&&(arr[j].depth||0)>(x.depth||0);j++)del[j]=true;});
+    var _nu=0;arr.forEach(function(x,i){if(del[i]&&!x.done)_nu++;});
+    if(_nu&&!confirm('Se șterg și '+_nu+' subtaskuri NEBIFATE (cele cu număr X și copiii lor). Continui?'))return;
     var gone=[];for(var i=arr.length-1;i>=0;i--){if(del[i]){if(arr[i].gcal&&arr[i].gcal.id)gcalQueueDel(arr[i].gcal.id);gone.unshift(JSON.parse(JSON.stringify(arr[i])));arr.splice(i,1);}}
     if(!gone.length){fbToast('Nimic de curățat (bifatele cu * sau ? rămân)','#1E2130','#9CA3AF',2500);return;}
     var pp=S.items.find(function(p){return p.type==='project'&&(p.tasks||[]).indexOf(o)>=0;});
@@ -11837,6 +11861,17 @@ V194
   Top ON e implicit la notele noi (Top OFF rămâne ținut minte pe task dacă l-ai ales).
   Share: titlul unui task creat din Share = prima linie, tăiată la ~2 rânduri; tot textul merge în notă.
   După orice editare, rândul editat e afișat în tabul lui, derulat la el, cu fundal albastru deschis.`;
+HELP_SUB_TXT+=`
+  V195
+    🧹 (Prog ON) șterge și subtaskurile cu număr X în față (X12 …), chiar
+    nebifate, cu copiii lor, după confirmare; cele cu * rămân. Merg în Jurnal
+    (↩ Refă); nota nu se atinge.
+    Comandă inline la sfârșitul textului unui subtask (cuvânt separat; se
+    execută la ieșirea din editare, comanda dispare din text)
+      fiu    /fi  /s  \s  \fi       ultimul copil al rândului curent
+      frate  /fr  /b  \fr  \b       imediat după subarborele rândului curent
+    Nodul nou se deschide în editare, cursorul la început; lăsat gol se
+    șterge. Fiul respectă limita de 8 niveluri.`;
 function render(){var _t0=performance.now();if(!S.selectMode)S.selFull=false;_termDirty=false;syncWaitCopies();syncTermCopies();scanPushCmd();promoSweep();var _t1=performance.now();
   const app=document.getElementById('app');app.innerHTML='';
   app.appendChild(
